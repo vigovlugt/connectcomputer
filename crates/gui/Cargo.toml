@@ -5,3 +5,4 @@ edition.workspace = true
 
 [dependencies]
 connect-computer-core = { path = "../core" }
+gpui-kit = "0.12.0"
