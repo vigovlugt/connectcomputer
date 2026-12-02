@@ -34,6 +34,12 @@ enum Command {
             help = "Ports to expose, e.g. 25565 or 25565/tcp; the protocol defaults to tcp"
         )]
         ports: Vec<Port>,
+        #[arg(
+            long,
+            value_name = "ENDPOINT_ID",
+            help = "Only allow this client to connect; can be repeated. Without it, anyone with the endpoint id can connect"
+        )]
+        allow: Vec<EndpointId>,
     },
     #[command(about = "Connect to a hosted computer")]
     Connect {
@@ -110,8 +116,11 @@ fn print_host_event(event: &HostEvent) {
                 describe(&**error)
             ),
         },
+        HostEvent::ClientRejected { client_id } => {
+            println!("client {client_id} rejected: not in the allow list")
+        }
         HostEvent::HandshakeFailed { error } => {
-            println!("client rejected: {}", describe(&**error))
+            println!("client handshake failed: {}", describe(&**error))
         }
         HostEvent::StreamOpened {
             client_id,
@@ -232,10 +241,11 @@ async fn main() -> ExitCode {
 
 async fn run(app: &Application, command: Command) -> Result<()> {
     match command {
-        Command::Host { ports } => {
+        Command::Host { ports, allow } => {
             println!("endpoint id: {}", app.endpoint()?.id());
             app.online().await?;
-            let host = app.host(ports)?;
+            let allowed = (!allow.is_empty()).then(|| allow.into_iter().collect());
+            let host = app.host(ports, allowed)?;
             tokio::spawn(print_events(host.subscribe(), |event| {
                 print_host_event(event);
                 true
@@ -243,10 +253,21 @@ async fn run(app: &Application, command: Command) -> Result<()> {
             for port in &host.host_info().ports {
                 println!("exposing {port}");
             }
+            match host.allowed() {
+                Some(allowed) => {
+                    for client_id in allowed {
+                        println!("allowing {client_id}");
+                    }
+                }
+                None => {
+                    println!("warning: no --allow given, anyone with the endpoint id can connect")
+                }
+            }
             println!("listening");
             host.run().await;
         }
         Command::Connect { computer_id, ports } => {
+            println!("endpoint id: {}", app.endpoint()?.id());
             let client = app.client()?;
             let printer = tokio::spawn(print_events(client.subscribe(), |event| {
                 print_client_event(event);

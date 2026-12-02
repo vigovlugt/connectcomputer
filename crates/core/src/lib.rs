@@ -1,4 +1,4 @@
-use std::{fmt, path::Path, time::Duration};
+use std::{collections::HashSet, fmt, path::Path, time::Duration};
 
 use iroh::{
     Endpoint,
@@ -25,6 +25,7 @@ pub const ALPN: &[u8] = b"connect-computer/0";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const EVENT_CAPACITY: usize = 1024;
 const STREAM_FAILED: VarInt = VarInt::from_u32(1);
+const CLOSE_NOT_ALLOWED: VarInt = VarInt::from_u32(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Protocol {
@@ -96,8 +97,12 @@ impl Application {
         Ok(())
     }
 
-    pub fn host(&self, ports: Vec<Port>) -> Result<Host> {
-        Ok(Host::new(self.endpoint()?.clone(), HostInfo { ports }))
+    pub fn host(&self, ports: Vec<Port>, allowed: Option<HashSet<EndpointId>>) -> Result<Host> {
+        Ok(Host::new(
+            self.endpoint()?.clone(),
+            HostInfo { ports },
+            allowed,
+        ))
     }
 
     pub fn client(&self) -> Result<Client> {

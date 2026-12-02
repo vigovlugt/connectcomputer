@@ -11,8 +11,8 @@ use tokio::{
 };
 
 use crate::{
-    ALPN, ClientInfo, EVENT_CAPACITY, Error, HANDSHAKE_TIMEOUT, HostInfo, Port, Protocol, Result,
-    STREAM_FAILED, StreamInfo, Traffic, copy_stream, read_message, write_message,
+    ALPN, CLOSE_NOT_ALLOWED, ClientInfo, EVENT_CAPACITY, Error, HANDSHAKE_TIMEOUT, HostInfo, Port,
+    Protocol, Result, STREAM_FAILED, StreamInfo, Traffic, copy_stream, read_message, write_message,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,14 +67,27 @@ impl Client {
 
     pub async fn connect(&self, computer_id: EndpointId) -> Result<ClientSession> {
         let connection = self.endpoint.connect(computer_id, ALPN).await?;
-        let (host_info, control) = timeout(HANDSHAKE_TIMEOUT, async {
+        let handshake = timeout(HANDSHAKE_TIMEOUT, async {
             let (mut send, mut recv) = connection.open_bi().await?;
             write_message(&mut send, &ClientInfo::default()).await?;
             let host_info: HostInfo = read_message(&mut recv).await?;
             Ok::<_, Error>((host_info, (send, recv)))
         })
         .await
-        .map_err(|_| Error::HandshakeTimeout)??;
+        .map_err(|_| Error::HandshakeTimeout)?;
+        let (host_info, control) = match handshake {
+            Ok(handshake) => handshake,
+            Err(error) => {
+                return Err(match connection.close_reason() {
+                    Some(ConnectionError::ApplicationClosed(close))
+                        if close.error_code == CLOSE_NOT_ALLOWED =>
+                    {
+                        Error::NotAllowedByHost
+                    }
+                    _ => error,
+                });
+            }
+        };
 
         let host_id = connection.remote_id();
         let _ = self.events.send(ClientEvent::Connected {

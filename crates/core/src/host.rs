@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use iroh::{
     Endpoint, EndpointId,
@@ -7,8 +7,8 @@ use iroh::{
 use tokio::{net::TcpStream, sync::broadcast, time::timeout};
 
 use crate::{
-    ClientInfo, EVENT_CAPACITY, Error, HANDSHAKE_TIMEOUT, HostInfo, Port, Protocol, Result,
-    STREAM_FAILED, StreamInfo, Traffic, copy_stream, read_message, write_message,
+    CLOSE_NOT_ALLOWED, ClientInfo, EVENT_CAPACITY, Error, HANDSHAKE_TIMEOUT, HostInfo, Port,
+    Protocol, Result, STREAM_FAILED, StreamInfo, Traffic, copy_stream, read_message, write_message,
 };
 
 #[derive(Debug, Clone)]
@@ -20,6 +20,9 @@ pub enum HostEvent {
     ClientDisconnected {
         client_id: EndpointId,
         error: Option<Arc<Error>>,
+    },
+    ClientRejected {
+        client_id: EndpointId,
     },
     HandshakeFailed {
         error: Arc<Error>,
@@ -45,20 +48,30 @@ pub enum HostEvent {
 pub struct Host {
     endpoint: Endpoint,
     host_info: Arc<HostInfo>,
+    allowed: Option<Arc<HashSet<EndpointId>>>,
     events: broadcast::Sender<HostEvent>,
 }
 
 impl Host {
-    pub(crate) fn new(endpoint: Endpoint, host_info: HostInfo) -> Self {
+    pub(crate) fn new(
+        endpoint: Endpoint,
+        host_info: HostInfo,
+        allowed: Option<HashSet<EndpointId>>,
+    ) -> Self {
         Self {
             endpoint,
             host_info: Arc::new(host_info),
+            allowed: allowed.map(Arc::new),
             events: broadcast::channel(EVENT_CAPACITY).0,
         }
     }
 
     pub fn host_info(&self) -> &HostInfo {
         &self.host_info
+    }
+
+    pub fn allowed(&self) -> Option<&HashSet<EndpointId>> {
+        self.allowed.as_deref()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<HostEvent> {
@@ -70,6 +83,7 @@ impl Host {
         Some(IncomingClient {
             incoming,
             host_info: self.host_info.clone(),
+            allowed: self.allowed.clone(),
             events: self.events.clone(),
         })
     }
@@ -88,6 +102,7 @@ impl Host {
 pub struct IncomingClient {
     incoming: Incoming,
     host_info: Arc<HostInfo>,
+    allowed: Option<Arc<HashSet<EndpointId>>>,
     events: broadcast::Sender<HostEvent>,
 }
 
@@ -96,6 +111,14 @@ impl IncomingClient {
         let events = self.events.clone();
         let result = timeout(HANDSHAKE_TIMEOUT, async {
             let connection = self.incoming.await?;
+            let client_id = connection.remote_id();
+            if let Some(allowed) = &self.allowed
+                && !allowed.contains(&client_id)
+            {
+                connection.close(CLOSE_NOT_ALLOWED, b"not allowed");
+                return Err(Error::NotAllowed(client_id));
+            }
+
             let (mut send, mut recv) = connection.accept_bi().await?;
             let client_info: ClientInfo = read_message(&mut recv).await?;
             write_message(&mut send, &*self.host_info).await?;
@@ -120,9 +143,13 @@ impl IncomingClient {
             }
             Err(error) => {
                 let error = Arc::new(error);
-                let _ = events.send(HostEvent::HandshakeFailed {
-                    error: error.clone(),
-                });
+                let event = match *error {
+                    Error::NotAllowed(client_id) => HostEvent::ClientRejected { client_id },
+                    _ => HostEvent::HandshakeFailed {
+                        error: error.clone(),
+                    },
+                };
+                let _ = events.send(event);
                 Err(error)
             }
         }

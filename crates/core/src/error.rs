@@ -14,6 +14,12 @@ pub enum Error {
     Connection(#[from] ConnectionError),
     #[error("handshake timed out")]
     HandshakeTimeout,
+    #[error("client {0} is not in the allow list")]
+    NotAllowed(iroh::EndpointId),
+    #[error(
+        "the host does not allow this computer to connect; ask the host to add this endpoint id with --allow"
+    )]
+    NotAllowedByHost,
     #[error("i/o error")]
     Io(#[from] std::io::Error),
     #[error("failed to encode or decode message")]
