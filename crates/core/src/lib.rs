@@ -1,6 +1,10 @@
 use std::path::Path;
 
 use iroh::{Endpoint, endpoint::presets};
+use tokio::{
+    io::{copy_bidirectional, join},
+    net::{TcpListener, TcpStream},
+};
 
 mod error;
 pub mod secret_key;
@@ -45,13 +49,20 @@ impl Application {
         Ok(())
     }
 
-    pub async fn host(&self, _port: u16, _protocol: Protocol) -> Result<()> {
+    pub async fn host(&self, port: u16, _protocol: Protocol) -> Result<()> {
         let endpoint = self.endpoint()?;
         endpoint.online().await;
         while let Some(incoming) = endpoint.accept().await {
             tokio::spawn(async move {
-                if let Ok(connection) = incoming.await {
-                    connection.closed().await;
+                let Ok(connection) = incoming.await else {
+                    return;
+                };
+                while let Ok((send, recv)) = connection.accept_bi().await {
+                    tokio::spawn(async move {
+                        let mut tcp = TcpStream::connect(("localhost", port)).await?;
+                        copy_bidirectional(&mut join(recv, send), &mut tcp).await?;
+                        Ok::<_, Error>(())
+                    });
                 }
             });
         }
@@ -60,8 +71,16 @@ impl Application {
 
     pub async fn connect(&self, computer_id: EndpointId) -> Result<()> {
         let connection = self.endpoint()?.connect(computer_id, ALPN).await?;
-        connection.closed().await;
-        Ok(())
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        println!("listening on {}", listener.local_addr()?);
+        loop {
+            let (mut tcp, _) = listener.accept().await?;
+            let (send, recv) = connection.open_bi().await?;
+            tokio::spawn(async move {
+                copy_bidirectional(&mut join(recv, send), &mut tcp).await?;
+                Ok::<_, Error>(())
+            });
+        }
     }
 
     pub fn endpoint(&self) -> Result<&Endpoint> {

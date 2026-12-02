@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use iroh::endpoint::{BindError, ConnectError};
+use iroh::endpoint::{BindError, ConnectError, ConnectionError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -8,6 +8,10 @@ pub enum Error {
     Bind(#[from] BindError),
     #[error("failed to connect to computer")]
     Connect(#[from] ConnectError),
+    #[error("connection to computer lost")]
+    Connection(#[from] ConnectionError),
+    #[error("i/o error")]
+    Io(#[from] std::io::Error),
     #[error("application not initialized; call bind() first")]
     NotInitialized,
     #[error("could not determine the user data directory")]
