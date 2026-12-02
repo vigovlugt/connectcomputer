@@ -17,7 +17,7 @@ pub enum Error {
     #[error("client {0} is not in the allow list")]
     NotAllowed(iroh::EndpointId),
     #[error(
-        "the host does not allow this computer to connect; ask the host to add this endpoint id with --allow"
+        "the host does not allow this computer to connect; ask the host to add this endpoint id to its allow list"
     )]
     NotAllowedByHost,
     #[error("i/o error")]

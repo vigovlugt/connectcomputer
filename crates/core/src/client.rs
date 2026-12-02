@@ -112,6 +112,11 @@ impl Client {
         let closed = connection.clone();
         tokio::spawn(async move {
             let error = match closed.closed().await {
+                ConnectionError::ApplicationClosed(close)
+                    if close.error_code == CLOSE_NOT_ALLOWED =>
+                {
+                    Some(Arc::new(Error::NotAllowedByHost))
+                }
                 ConnectionError::ApplicationClosed(_) | ConnectionError::LocallyClosed => None,
                 error => Some(Arc::new(Error::from(error))),
             };

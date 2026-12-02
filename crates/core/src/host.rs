@@ -53,7 +53,7 @@ pub enum HostEvent {
 pub struct Host {
     endpoint: Endpoint,
     host_info: watch::Sender<HostInfo>,
-    allowed: Option<Arc<HashSet<EndpointId>>>,
+    allowed: watch::Sender<Option<HashSet<EndpointId>>>,
     events: broadcast::Sender<HostEvent>,
 }
 
@@ -66,7 +66,7 @@ impl Host {
         Self {
             endpoint,
             host_info: watch::Sender::new(host_info),
-            allowed: allowed.map(Arc::new),
+            allowed: watch::Sender::new(allowed),
             events: broadcast::channel(EVENT_CAPACITY).0,
         }
     }
@@ -93,8 +93,18 @@ impl Host {
         });
     }
 
-    pub fn allowed(&self) -> Option<&HashSet<EndpointId>> {
-        self.allowed.as_deref()
+    pub fn allowed(&self) -> Option<HashSet<EndpointId>> {
+        self.allowed.borrow().clone()
+    }
+
+    pub fn set_allowed(&self, allowed: Option<HashSet<EndpointId>>) {
+        self.allowed.send_if_modified(|current| {
+            let changed = *current != allowed;
+            if changed {
+                *current = allowed;
+            }
+            changed
+        });
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<HostEvent> {
@@ -106,7 +116,7 @@ impl Host {
         Some(IncomingClient {
             incoming,
             host_info: self.host_info.subscribe(),
-            allowed: self.allowed.clone(),
+            allowed: self.allowed.subscribe(),
             events: self.events.clone(),
         })
     }
@@ -125,7 +135,7 @@ impl Host {
 pub struct IncomingClient {
     incoming: Incoming,
     host_info: watch::Receiver<HostInfo>,
-    allowed: Option<Arc<HashSet<EndpointId>>>,
+    allowed: watch::Receiver<Option<HashSet<EndpointId>>>,
     events: broadcast::Sender<HostEvent>,
 }
 
@@ -135,9 +145,7 @@ impl IncomingClient {
         let result = timeout(HANDSHAKE_TIMEOUT, async {
             let connection = self.incoming.await?;
             let client_id = connection.remote_id();
-            if let Some(allowed) = &self.allowed
-                && !allowed.contains(&client_id)
-            {
+            if !is_allowed(&self.allowed.borrow_and_update(), client_id) {
                 connection.close(CLOSE_NOT_ALLOWED, b"not allowed");
                 return Err(Error::NotAllowed(client_id));
             }
@@ -150,6 +158,7 @@ impl IncomingClient {
                 connection,
                 client_info,
                 host_info: self.host_info,
+                allowed: self.allowed,
                 events: self.events,
                 control: send,
                 _control_recv: recv,
@@ -185,6 +194,7 @@ pub struct HostSession {
     connection: Connection,
     client_info: ClientInfo,
     host_info: watch::Receiver<HostInfo>,
+    allowed: watch::Receiver<Option<HashSet<EndpointId>>>,
     events: broadcast::Sender<HostEvent>,
     control: SendStream,
     _control_recv: RecvStream,
@@ -225,6 +235,12 @@ impl HostSession {
                         break Some(Arc::new(error));
                     }
                 }
+                Ok(()) = self.allowed.changed() => {
+                    if !is_allowed(&self.allowed.borrow_and_update(), client_id) {
+                        self.connection.close(CLOSE_NOT_ALLOWED, b"not allowed");
+                        break Some(Arc::new(Error::NotAllowed(client_id)));
+                    }
+                }
             }
         };
 
@@ -234,6 +250,12 @@ impl HostSession {
         });
         error.map_or(Ok(()), Err)
     }
+}
+
+fn is_allowed(allowed: &Option<HashSet<EndpointId>>, client_id: EndpointId) -> bool {
+    allowed
+        .as_ref()
+        .is_none_or(|allowed| allowed.contains(&client_id))
 }
 
 async fn forward_stream(
