@@ -1,0 +1,7 @@
+[package]
+name = "connect-computer-gui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+connect-computer-core = { path = "../core" }
