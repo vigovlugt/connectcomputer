@@ -1,7 +1,13 @@
-use std::path::PathBuf;
+use std::{error::Error as StdError, path::PathBuf};
 
-use clap::{Parser, Subcommand, ValueEnum};
-use connect_computer_core::{Application, EndpointId, Protocol as CoreProtocol, Result};
+use clap::{Parser, Subcommand};
+use connect_computer_core::{
+    Application, ClientEvent, EndpointId, HostEvent, Port, PortMapping, Protocol, Result, Traffic,
+};
+use tokio::{
+    sync::broadcast::{Receiver, error::RecvError},
+    task::JoinSet,
+};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -21,29 +27,177 @@ struct Cli {
 enum Command {
     #[command(about = "Host this computer so others can connect to it")]
     Host {
-        #[arg(help = "Port to expose")]
-        port: u16,
-        #[arg(help = "Protocol of the port")]
-        protocol: Protocol,
+        #[arg(
+            required = true,
+            value_name = "PORT[/PROTOCOL]",
+            value_parser = parse_port,
+            help = "Ports to expose, e.g. 25565 or 25565/tcp; the protocol defaults to tcp"
+        )]
+        ports: Vec<Port>,
     },
     #[command(about = "Connect to a hosted computer")]
     Connect {
         #[arg(help = "Id of the computer to connect to")]
         computer_id: EndpointId,
+        #[arg(
+            short = 'p',
+            long = "port",
+            value_name = "LOCAL:REMOTE",
+            value_parser = parse_port_mapping,
+            help = "Listen on LOCAL for the host's REMOTE port, e.g. 30000:25565; can be repeated. Ports without a mapping use the same local port"
+        )]
+        ports: Vec<PortMapping>,
     },
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum Protocol {
-    Tcp,
-    Udp,
+fn parse_port(value: &str) -> std::result::Result<Port, String> {
+    let (number, protocol) = value.split_once('/').unwrap_or((value, "tcp"));
+    let number = number
+        .parse()
+        .map_err(|_| format!("invalid port '{number}'"))?;
+    let protocol = match protocol {
+        "tcp" => Protocol::Tcp,
+        "udp" => Protocol::Udp,
+        _ => {
+            return Err(format!(
+                "invalid protocol '{protocol}', expected tcp or udp"
+            ));
+        }
+    };
+    Ok(Port { number, protocol })
 }
 
-impl From<Protocol> for CoreProtocol {
-    fn from(protocol: Protocol) -> Self {
-        match protocol {
-            Protocol::Tcp => CoreProtocol::Tcp,
-            Protocol::Udp => CoreProtocol::Udp,
+fn parse_port_mapping(value: &str) -> std::result::Result<PortMapping, String> {
+    let (local, remote) = value
+        .split_once(':')
+        .ok_or("expected LOCAL:REMOTE, e.g. 30000:25565")?;
+    let local = local
+        .parse()
+        .map_err(|_| format!("invalid local port '{local}'"))?;
+    let remote = remote
+        .parse()
+        .map_err(|_| format!("invalid remote port '{remote}'"))?;
+    Ok(PortMapping { local, remote })
+}
+
+fn describe(error: &dyn StdError) -> String {
+    let mut description = error.to_string();
+    let mut source = error.source();
+    while let Some(error) = source {
+        description.push_str(&format!(": {error}"));
+        source = error.source();
+    }
+    description
+}
+
+fn describe_traffic(traffic: &Traffic) -> String {
+    format!(
+        "{} bytes sent, {} bytes received",
+        traffic.sent, traffic.received
+    )
+}
+
+fn print_host_event(event: &HostEvent) {
+    match event {
+        HostEvent::ClientConnected { client_id, .. } => {
+            println!("client {} connected", client_id.fmt_short())
+        }
+        HostEvent::ClientDisconnected { client_id, error } => match error {
+            None => println!("client {} disconnected", client_id.fmt_short()),
+            Some(error) => println!(
+                "client {} disconnected: {}",
+                client_id.fmt_short(),
+                describe(&**error)
+            ),
+        },
+        HostEvent::HandshakeFailed { error } => {
+            println!("client rejected: {}", describe(&**error))
+        }
+        HostEvent::StreamOpened {
+            client_id,
+            stream,
+            port,
+        } => println!(
+            "client {} stream {}: forwarding to {port}",
+            client_id.fmt_short(),
+            stream.index()
+        ),
+        HostEvent::StreamRejected {
+            client_id,
+            stream,
+            port,
+        } => println!(
+            "client {} stream {}: rejected, {port} is not exposed",
+            client_id.fmt_short(),
+            stream.index()
+        ),
+        HostEvent::StreamClosed {
+            client_id,
+            stream,
+            result,
+            ..
+        } => match result {
+            Ok(traffic) => println!(
+                "client {} stream {}: closed, {}",
+                client_id.fmt_short(),
+                stream.index(),
+                describe_traffic(traffic)
+            ),
+            Err(error) => println!(
+                "client {} stream {}: failed: {}",
+                client_id.fmt_short(),
+                stream.index(),
+                describe(&**error)
+            ),
+        },
+    }
+}
+
+fn print_client_event(event: &ClientEvent) {
+    match event {
+        ClientEvent::Connected { host_id, host_info } => {
+            println!("connected to {}", host_id.fmt_short());
+            for port in &host_info.ports {
+                println!("open port: {port}");
+            }
+        }
+        ClientEvent::Disconnected { host_id, error } => match error {
+            None => println!("disconnected from {}", host_id.fmt_short()),
+            Some(error) => println!(
+                "disconnected from {}: {}",
+                host_id.fmt_short(),
+                describe(&**error)
+            ),
+        },
+        ClientEvent::Listening { local_addr, remote } => {
+            println!("forwarding {local_addr} -> {remote}")
+        }
+        ClientEvent::StreamOpened {
+            stream,
+            peer,
+            remote,
+        } => println!("stream {}: {peer} -> {remote} opened", stream.index()),
+        ClientEvent::StreamClosed { stream, result, .. } => match result {
+            Ok(traffic) => println!(
+                "stream {}: closed, {}",
+                stream.index(),
+                describe_traffic(traffic)
+            ),
+            Err(error) => println!("stream {}: failed: {}", stream.index(), describe(&**error)),
+        },
+    }
+}
+
+async fn print_events<T: Clone>(mut events: Receiver<T>, print: impl Fn(&T) -> bool) {
+    loop {
+        match events.recv().await {
+            Ok(event) => {
+                if !print(&event) {
+                    return;
+                }
+            }
+            Err(RecvError::Lagged(missed)) => println!("missed {missed} events"),
+            Err(RecvError::Closed) => return,
         }
     }
 }
@@ -55,16 +209,36 @@ async fn main() -> Result<()> {
     app.bind(cli.endpoint_key_file.as_deref()).await?;
 
     match cli.command {
-        Command::Host { port, protocol } => {
+        Command::Host { ports } => {
             println!("endpoint id: {}", app.endpoint()?.id());
             app.online().await?;
+            let host = app.host(ports)?;
+            tokio::spawn(print_events(host.subscribe(), |event| {
+                print_host_event(event);
+                true
+            }));
+            for port in &host.host_info().ports {
+                println!("exposing {port}");
+            }
             println!("listening");
-            app.host(port, protocol.into()).await?;
+            host.run().await;
         }
-        Command::Connect { computer_id } => {
-            println!("connecting to {computer_id}");
-            app.connect(computer_id).await?;
-            println!("connection closed");
+        Command::Connect { computer_id, ports } => {
+            let client = app.client()?;
+            let printer = tokio::spawn(print_events(client.subscribe(), |event| {
+                print_client_event(event);
+                !matches!(event, ClientEvent::Disconnected { .. })
+            }));
+            println!("connecting to {}", computer_id.fmt_short());
+            let session = client.connect(computer_id).await?;
+            let mut forwards = JoinSet::new();
+            for forward in session.listen(&ports).await? {
+                forwards.spawn(forward.run());
+            }
+            tokio::select! {
+                _ = printer => {}
+                Some(result) = forwards.join_next() => result.expect("forward task panicked")?,
+            }
         }
     }
 

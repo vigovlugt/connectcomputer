@@ -1,4 +1,8 @@
 # connect.computer
 
-cargo cli host 25565 tcp
-cargo cli -- connect --endpoint-key-file /tmp/client.key <endpoint-id>
+```sh
+python3 -m http.server 8000
+cargo cli -- --endpoint-key-file /tmp/host.key host 8000/tcp
+cargo cli -- --endpoint-key-file /tmp/client.key connect <endpoint-id> -p 9000:8000
+curl localhost:9000
+```

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use iroh::endpoint::{BindError, ConnectError, ConnectionError};
+use iroh::endpoint::{BindError, ConnectError, ConnectingError, ConnectionError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -8,10 +8,26 @@ pub enum Error {
     Bind(#[from] BindError),
     #[error("failed to connect to computer")]
     Connect(#[from] ConnectError),
+    #[error("failed to accept connection")]
+    Accept(#[from] ConnectingError),
     #[error("connection to computer lost")]
     Connection(#[from] ConnectionError),
+    #[error("handshake timed out")]
+    HandshakeTimeout,
     #[error("i/o error")]
     Io(#[from] std::io::Error),
+    #[error("failed to encode or decode message")]
+    Postcard(#[from] postcard::Error),
+    #[error("message is too large to send")]
+    MessageTooLarge,
+    #[error("port {0}/tcp is not offered by the host")]
+    PortNotOffered(u16),
+    #[error("failed to listen on 127.0.0.1:{port}")]
+    Listen {
+        port: u16,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("application not initialized; call bind() first")]
     NotInitialized,
     #[error("could not determine the user data directory")]
