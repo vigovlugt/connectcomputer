@@ -1195,6 +1195,7 @@ version = "0.1.0"
 dependencies = [
  "connect-computer-core",
  "gpui-kit",
+ "tokio",
 ]
 
 [[package]]
