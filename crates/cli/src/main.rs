@@ -1,4 +1,4 @@
-use std::{error::Error as StdError, path::PathBuf};
+use std::{error::Error as StdError, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 use connect_computer_core::{
@@ -203,20 +203,31 @@ async fn print_events<T: Clone>(mut events: Receiver<T>, print: impl Fn(&T) -> b
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() -> ExitCode {
     let cli = Cli::parse();
     let mut app = Application::new();
-    app.bind(cli.endpoint_key_file.as_deref()).await?;
 
-    let result = tokio::select! {
-        result = run(&app, cli.command) => result,
-        _ = tokio::signal::ctrl_c() => {
-            println!("shutting down");
-            Ok(())
+    let result = match app.bind(cli.endpoint_key_file.as_deref()).await {
+        Ok(()) => {
+            tokio::select! {
+                result = run(&app, cli.command) => result,
+                _ = tokio::signal::ctrl_c() => {
+                    println!("shutting down");
+                    Ok(())
+                }
+            }
         }
+        Err(error) => Err(error),
     };
     app.close().await;
-    result
+
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {}", describe(&error));
+            ExitCode::FAILURE
+        }
+    }
 }
 
 async fn run(app: &Application, command: Command) -> Result<()> {
