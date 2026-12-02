@@ -4,11 +4,16 @@ use iroh::{
     Endpoint, EndpointId,
     endpoint::{Connection, ConnectionError, Incoming, RecvStream, SendStream, StreamId},
 };
-use tokio::{net::TcpStream, sync::broadcast, time::timeout};
+use tokio::{
+    net::TcpStream,
+    sync::{broadcast, watch},
+    time::timeout,
+};
 
 use crate::{
-    CLOSE_NOT_ALLOWED, ClientInfo, EVENT_CAPACITY, Error, HANDSHAKE_TIMEOUT, HostInfo, Port,
-    Protocol, Result, STREAM_FAILED, StreamInfo, Traffic, copy_stream, read_message, write_message,
+    CLOSE_NOT_ALLOWED, ClientInfo, EVENT_CAPACITY, Error, HANDSHAKE_TIMEOUT, HostInfo, PORT_CLOSED,
+    Port, Protocol, Result, STREAM_FAILED, StreamInfo, Traffic, copy_stream, read_message,
+    write_message,
 };
 
 #[derive(Debug, Clone)]
@@ -47,7 +52,7 @@ pub enum HostEvent {
 
 pub struct Host {
     endpoint: Endpoint,
-    host_info: Arc<HostInfo>,
+    host_info: watch::Sender<HostInfo>,
     allowed: Option<Arc<HashSet<EndpointId>>>,
     events: broadcast::Sender<HostEvent>,
 }
@@ -60,14 +65,32 @@ impl Host {
     ) -> Self {
         Self {
             endpoint,
-            host_info: Arc::new(host_info),
+            host_info: watch::Sender::new(host_info),
             allowed: allowed.map(Arc::new),
             events: broadcast::channel(EVENT_CAPACITY).0,
         }
     }
 
-    pub fn host_info(&self) -> &HostInfo {
-        &self.host_info
+    pub fn host_info(&self) -> HostInfo {
+        self.host_info.borrow().clone()
+    }
+
+    pub fn open_port(&self, port: Port) {
+        self.host_info.send_if_modified(|host_info| {
+            let opened = !host_info.ports.contains(&port);
+            if opened {
+                host_info.ports.push(port);
+            }
+            opened
+        });
+    }
+
+    pub fn close_port(&self, port: Port) {
+        self.host_info.send_if_modified(|host_info| {
+            let count = host_info.ports.len();
+            host_info.ports.retain(|&open| open != port);
+            host_info.ports.len() != count
+        });
     }
 
     pub fn allowed(&self) -> Option<&HashSet<EndpointId>> {
@@ -82,7 +105,7 @@ impl Host {
         let incoming = self.endpoint.accept().await?;
         Some(IncomingClient {
             incoming,
-            host_info: self.host_info.clone(),
+            host_info: self.host_info.subscribe(),
             allowed: self.allowed.clone(),
             events: self.events.clone(),
         })
@@ -101,13 +124,13 @@ impl Host {
 
 pub struct IncomingClient {
     incoming: Incoming,
-    host_info: Arc<HostInfo>,
+    host_info: watch::Receiver<HostInfo>,
     allowed: Option<Arc<HashSet<EndpointId>>>,
     events: broadcast::Sender<HostEvent>,
 }
 
 impl IncomingClient {
-    pub async fn handshake(self) -> Result<HostSession, Arc<Error>> {
+    pub async fn handshake(mut self) -> Result<HostSession, Arc<Error>> {
         let events = self.events.clone();
         let result = timeout(HANDSHAKE_TIMEOUT, async {
             let connection = self.incoming.await?;
@@ -121,13 +144,15 @@ impl IncomingClient {
 
             let (mut send, mut recv) = connection.accept_bi().await?;
             let client_info: ClientInfo = read_message(&mut recv).await?;
-            write_message(&mut send, &*self.host_info).await?;
+            let host_info = self.host_info.borrow_and_update().clone();
+            write_message(&mut send, &host_info).await?;
             Ok(HostSession {
                 connection,
                 client_info,
                 host_info: self.host_info,
                 events: self.events,
-                _control: (send, recv),
+                control: send,
+                _control_recv: recv,
             })
         })
         .await
@@ -159,9 +184,10 @@ impl IncomingClient {
 pub struct HostSession {
     connection: Connection,
     client_info: ClientInfo,
-    host_info: Arc<HostInfo>,
+    host_info: watch::Receiver<HostInfo>,
     events: broadcast::Sender<HostEvent>,
-    _control: (SendStream, RecvStream),
+    control: SendStream,
+    _control_recv: RecvStream,
 }
 
 impl HostSession {
@@ -173,23 +199,33 @@ impl HostSession {
         &self.client_info
     }
 
-    pub async fn run(self) -> Result<(), Arc<Error>> {
+    pub async fn run(mut self) -> Result<(), Arc<Error>> {
         let client_id = self.remote_id();
         let error = loop {
-            let (send, recv) = match self.connection.accept_bi().await {
-                Ok(streams) => streams,
-                Err(ConnectionError::ApplicationClosed(_) | ConnectionError::LocallyClosed) => {
-                    break None;
+            tokio::select! {
+                streams = self.connection.accept_bi() => {
+                    let (send, recv) = match streams {
+                        Ok(streams) => streams,
+                        Err(ConnectionError::ApplicationClosed(_) | ConnectionError::LocallyClosed) => {
+                            break None;
+                        }
+                        Err(error) => break Some(Arc::new(Error::from(error))),
+                    };
+                    tokio::spawn(forward_stream(
+                        client_id,
+                        send,
+                        recv,
+                        self.host_info.clone(),
+                        self.events.clone(),
+                    ));
                 }
-                Err(error) => break Some(Arc::new(Error::from(error))),
-            };
-            tokio::spawn(forward_stream(
-                client_id,
-                send,
-                recv,
-                self.host_info.clone(),
-                self.events.clone(),
-            ));
+                Ok(()) = self.host_info.changed() => {
+                    let host_info = self.host_info.borrow_and_update().clone();
+                    if let Err(error) = write_message(&mut self.control, &host_info).await {
+                        break Some(Arc::new(error));
+                    }
+                }
+            }
         };
 
         let _ = self.events.send(HostEvent::ClientDisconnected {
@@ -204,7 +240,7 @@ async fn forward_stream(
     client_id: EndpointId,
     mut send: SendStream,
     mut recv: RecvStream,
-    host_info: Arc<HostInfo>,
+    mut host_info: watch::Receiver<HostInfo>,
     events: broadcast::Sender<HostEvent>,
 ) {
     let stream = send.id();
@@ -213,7 +249,7 @@ async fn forward_stream(
         let _ = send.reset(STREAM_FAILED);
         return;
     };
-    if port.protocol != Protocol::Tcp || !host_info.ports.contains(&port) {
+    if port.protocol != Protocol::Tcp || !host_info.borrow().ports.contains(&port) {
         let _ = send.reset(STREAM_FAILED);
         let _ = events.send(HostEvent::StreamRejected {
             client_id,
@@ -229,7 +265,13 @@ async fn forward_stream(
         port,
     });
     let result = match TcpStream::connect(("localhost", port.number)).await {
-        Ok(mut tcp) => copy_stream(send, recv, &mut tcp).await,
+        Ok(mut tcp) => tokio::select! {
+            result = copy_stream(&mut send, &mut recv, &mut tcp) => result,
+            Ok(_) = host_info.wait_for(|host_info| !host_info.ports.contains(&port)) => {
+                let _ = send.reset(PORT_CLOSED);
+                Err(Error::PortClosed(port))
+            }
+        },
         Err(error) => {
             let _ = send.reset(STREAM_FAILED);
             Err(error.into())

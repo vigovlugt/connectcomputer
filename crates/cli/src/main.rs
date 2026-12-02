@@ -2,12 +2,10 @@ use std::{error::Error as StdError, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 use connect_computer_core::{
-    Application, ClientEvent, EndpointId, HostEvent, Port, PortMapping, Protocol, Result, Traffic,
+    Application, ClientEvent, EndpointId, HostEvent, HostInfo, Port, PortMapping, Protocol, Result,
+    Traffic,
 };
-use tokio::{
-    sync::broadcast::{Receiver, error::RecvError},
-    task::JoinSet,
-};
+use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -162,14 +160,18 @@ fn print_host_event(event: &HostEvent) {
     }
 }
 
+fn print_ports(host_info: &HostInfo) {
+    let ports: Vec<String> = host_info.ports.iter().map(Port::to_string).collect();
+    println!("open ports: {}", ports.join(", "));
+}
+
 fn print_client_event(event: &ClientEvent) {
     match event {
         ClientEvent::Connected { host_id, host_info } => {
             println!("connected to {}", host_id.fmt_short());
-            for port in &host_info.ports {
-                println!("open port: {port}");
-            }
+            print_ports(host_info);
         }
+        ClientEvent::HostInfoChanged { host_info } => print_ports(host_info),
         ClientEvent::Disconnected { host_id, error } => match error {
             None => println!("disconnected from {}", host_id.fmt_short()),
             Some(error) => println!(
@@ -181,6 +183,20 @@ fn print_client_event(event: &ClientEvent) {
         ClientEvent::Listening { local_addr, remote } => {
             println!("forwarding {local_addr} -> {remote}")
         }
+        ClientEvent::ListenFailed { remote, error, .. } => {
+            println!("cannot forward {remote}: {}", describe(&**error))
+        }
+        ClientEvent::StoppedListening {
+            local_addr,
+            remote,
+            error,
+        } => match error {
+            None => println!("stopped forwarding {local_addr} -> {remote}: closed by host"),
+            Some(error) => println!(
+                "stopped forwarding {local_addr} -> {remote}: {}",
+                describe(&**error)
+            ),
+        },
         ClientEvent::StreamOpened {
             stream,
             peer,
@@ -275,14 +291,8 @@ async fn run(app: &Application, command: Command) -> Result<()> {
             }));
             println!("connecting to {}", computer_id.fmt_short());
             let session = client.connect(computer_id).await?;
-            let mut forwards = JoinSet::new();
-            for forward in session.listen(&ports).await? {
-                forwards.spawn(forward.run());
-            }
-            tokio::select! {
-                _ = printer => {}
-                Some(result) = forwards.join_next() => result.expect("forward task panicked")?,
-            }
+            session.run(&ports).await?;
+            let _ = printer.await;
         }
     }
 

@@ -15,25 +15,26 @@ mod error;
 mod host;
 pub mod secret_key;
 
-pub use client::{Client, ClientEvent, ClientSession, Forward, PortMapping};
+pub use client::{Client, ClientEvent, ClientSession, PortMapping};
 pub use error::{Error, Result};
 pub use host::{Host, HostEvent, HostSession, IncomingClient};
 pub use iroh::{EndpointId, endpoint::StreamId};
 
-pub const ALPN: &[u8] = b"connect-computer/0";
+pub const ALPN: &[u8] = b"connect-computer/1";
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const EVENT_CAPACITY: usize = 1024;
 const STREAM_FAILED: VarInt = VarInt::from_u32(1);
+const PORT_CLOSED: VarInt = VarInt::from_u32(2);
 const CLOSE_NOT_ALLOWED: VarInt = VarInt::from_u32(1);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Protocol {
     Tcp,
     Udp,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Port {
     pub number: u16,
     pub protocol: Protocol,
@@ -138,7 +139,11 @@ async fn read_message<T: DeserializeOwned>(reader: &mut (impl AsyncRead + Unpin)
     Ok(postcard::from_bytes(&bytes)?)
 }
 
-async fn copy_stream(send: SendStream, recv: RecvStream, tcp: &mut TcpStream) -> Result<Traffic> {
+async fn copy_stream(
+    send: &mut SendStream,
+    recv: &mut RecvStream,
+    tcp: &mut TcpStream,
+) -> Result<Traffic> {
     let mut quic = join(recv, send);
     match copy_bidirectional(&mut quic, tcp).await {
         Ok((received, sent)) => Ok(Traffic { sent, received }),

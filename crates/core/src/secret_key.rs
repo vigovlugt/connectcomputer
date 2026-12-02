@@ -30,13 +30,20 @@ pub fn load_or_create(path: &Path) -> Result<SecretKey> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             let key = SecretKey::generate();
             if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|source| Error::SecretKeyIo { path: path.to_owned(), source })?;
+                fs::create_dir_all(parent).map_err(|source| Error::SecretKeyIo {
+                    path: path.to_owned(),
+                    source,
+                })?;
             }
-            fs::write(path, key.to_bytes())
-                .map_err(|source| Error::SecretKeyIo { path: path.to_owned(), source })?;
+            fs::write(path, key.to_bytes()).map_err(|source| Error::SecretKeyIo {
+                path: path.to_owned(),
+                source,
+            })?;
             Ok(key)
         }
-        Err(source) => Err(Error::SecretKeyIo { path: path.to_owned(), source }),
+        Err(source) => Err(Error::SecretKeyIo {
+            path: path.to_owned(),
+            source,
+        }),
     }
 }

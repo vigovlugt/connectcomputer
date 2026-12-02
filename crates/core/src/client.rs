@@ -1,4 +1,4 @@
-use std::{net::SocketAddr, sync::Arc};
+use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 
 use iroh::{
     Endpoint, EndpointId,
@@ -7,6 +7,7 @@ use iroh::{
 use tokio::{
     net::{TcpListener, TcpStream},
     sync::broadcast,
+    task::{AbortHandle, JoinSet},
     time::timeout,
 };
 
@@ -27,6 +28,9 @@ pub enum ClientEvent {
         host_id: EndpointId,
         host_info: HostInfo,
     },
+    HostInfoChanged {
+        host_info: HostInfo,
+    },
     Disconnected {
         host_id: EndpointId,
         error: Option<Arc<Error>>,
@@ -34,6 +38,16 @@ pub enum ClientEvent {
     Listening {
         local_addr: SocketAddr,
         remote: Port,
+    },
+    ListenFailed {
+        local_port: u16,
+        remote: Port,
+        error: Arc<Error>,
+    },
+    StoppedListening {
+        local_addr: SocketAddr,
+        remote: Port,
+        error: Option<Arc<Error>>,
     },
     StreamOpened {
         stream: StreamId,
@@ -108,7 +122,8 @@ impl Client {
             connection,
             host_info,
             events: self.events.clone(),
-            _control: control,
+            _control_send: control.0,
+            control: control.1,
         })
     }
 }
@@ -117,7 +132,13 @@ pub struct ClientSession {
     connection: Connection,
     host_info: HostInfo,
     events: broadcast::Sender<ClientEvent>,
-    _control: (SendStream, RecvStream),
+    _control_send: SendStream,
+    control: RecvStream,
+}
+
+struct Listener {
+    local_addr: SocketAddr,
+    task: AbortHandle,
 }
 
 impl ClientSession {
@@ -129,90 +150,136 @@ impl ClientSession {
         &self.host_info
     }
 
-    pub async fn listen(&self, mappings: &[PortMapping]) -> Result<Vec<Forward>> {
-        let tcp_ports: Vec<Port> = self
-            .host_info
-            .ports
-            .iter()
-            .copied()
-            .filter(|port| port.protocol == Protocol::Tcp)
-            .collect();
-        let find_port = |number: u16| tcp_ports.iter().copied().find(|port| port.number == number);
-
-        let mut pairs = Vec::new();
-        for mapping in mappings {
-            let remote = find_port(mapping.remote).ok_or(Error::PortNotOffered(mapping.remote))?;
-            pairs.push((mapping.local, remote));
+    pub async fn run(mut self, mappings: &[PortMapping]) -> Result<()> {
+        let mut tasks = JoinSet::new();
+        let mut listeners = HashMap::new();
+        loop {
+            self.update_listeners(&mut tasks, &mut listeners, mappings)
+                .await;
+            self.host_info = match read_message(&mut self.control).await {
+                Ok(host_info) => host_info,
+                Err(error) => {
+                    return match self.connection.close_reason() {
+                        Some(_) => Ok(()),
+                        None => Err(error),
+                    };
+                }
+            };
+            let _ = self.events.send(ClientEvent::HostInfoChanged {
+                host_info: self.host_info.clone(),
+            });
         }
-        for &remote in &tcp_ports {
-            if !mappings
+    }
+
+    async fn update_listeners(
+        &self,
+        tasks: &mut JoinSet<()>,
+        listeners: &mut HashMap<(Port, u16), Listener>,
+        mappings: &[PortMapping],
+    ) {
+        while tasks.try_join_next().is_some() {}
+        listeners.retain(|_, listener| !listener.task.is_finished());
+        listeners.retain(|&(remote, _), listener| {
+            let open = self.host_info.ports.contains(&remote);
+            if !open {
+                listener.task.abort();
+                let _ = self.events.send(ClientEvent::StoppedListening {
+                    local_addr: listener.local_addr,
+                    remote,
+                    error: None,
+                });
+            }
+            open
+        });
+
+        for &remote in &self.host_info.ports {
+            if remote.protocol != Protocol::Tcp {
+                continue;
+            }
+            let mut local_ports: Vec<u16> = mappings
                 .iter()
-                .any(|mapping| mapping.remote == remote.number)
-            {
-                pairs.push((remote.number, remote));
+                .filter(|mapping| mapping.remote == remote.number)
+                .map(|mapping| mapping.local)
+                .collect();
+            if local_ports.is_empty() {
+                local_ports.push(remote.number);
+            }
+            for local_port in local_ports {
+                if listeners.contains_key(&(remote, local_port)) {
+                    continue;
+                }
+                let (listener, local_addr) = match bind(local_port).await {
+                    Ok(bound) => bound,
+                    Err(error) => {
+                        let _ = self.events.send(ClientEvent::ListenFailed {
+                            local_port,
+                            remote,
+                            error: Arc::new(error),
+                        });
+                        continue;
+                    }
+                };
+                let _ = self
+                    .events
+                    .send(ClientEvent::Listening { local_addr, remote });
+                let task = tasks.spawn(accept_loop(
+                    self.connection.clone(),
+                    listener,
+                    local_addr,
+                    remote,
+                    self.events.clone(),
+                ));
+                listeners.insert((remote, local_port), Listener { local_addr, task });
             }
         }
-
-        let mut forwards = Vec::new();
-        for (local, remote) in pairs {
-            let listener = TcpListener::bind(("127.0.0.1", local))
-                .await
-                .map_err(|source| Error::Listen {
-                    port: local,
-                    source,
-                })?;
-            let _ = self.events.send(ClientEvent::Listening {
-                local_addr: listener.local_addr()?,
-                remote,
-            });
-            forwards.push(Forward {
-                connection: self.connection.clone(),
-                listener,
-                remote,
-                events: self.events.clone(),
-            });
-        }
-        Ok(forwards)
     }
 }
 
-pub struct Forward {
+async fn bind(port: u16) -> Result<(TcpListener, SocketAddr)> {
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .await
+        .map_err(|source| Error::Listen { port, source })?;
+    let local_addr = listener.local_addr()?;
+    Ok((listener, local_addr))
+}
+
+async fn accept_loop(
     connection: Connection,
     listener: TcpListener,
+    local_addr: SocketAddr,
     remote: Port,
     events: broadcast::Sender<ClientEvent>,
-}
-
-impl Forward {
-    pub fn local_addr(&self) -> Result<SocketAddr> {
-        Ok(self.listener.local_addr()?)
-    }
-
-    pub fn remote(&self) -> Port {
-        self.remote
-    }
-
-    pub async fn run(self) -> Result<()> {
-        loop {
-            let (tcp, peer) = self.listener.accept().await?;
-            let (send, recv) = self.connection.open_bi().await?;
-            tokio::spawn(forward_stream(
-                tcp,
-                peer,
-                send,
-                recv,
-                self.remote,
-                self.events.clone(),
-            ));
-        }
-    }
+) {
+    let error = loop {
+        let (tcp, peer) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(error) => break Error::from(error),
+        };
+        let (send, recv) = match connection.open_bi().await {
+            Ok(streams) => streams,
+            Err(error) => break Error::from(error),
+        };
+        tokio::spawn(forward_stream(
+            tcp,
+            peer,
+            send,
+            recv,
+            remote,
+            events.clone(),
+        ));
+    };
+    let _ = events.send(ClientEvent::StoppedListening {
+        local_addr,
+        remote,
+        error: Some(Arc::new(error)),
+    });
 }
 
 async fn forward_stream(
     mut tcp: TcpStream,
     peer: SocketAddr,
     mut send: SendStream,
-    recv: RecvStream,
+    mut recv: RecvStream,
     remote: Port,
     events: broadcast::Sender<ClientEvent>,
 ) {
@@ -224,7 +291,7 @@ async fn forward_stream(
     });
     // QUIC only announces a stream once data is sent on it, so send StreamInfo before forwarding, or the host never sees the stream when the server speaks first.
     let result = match write_message(&mut send, &StreamInfo { port: remote }).await {
-        Ok(()) => copy_stream(send, recv, &mut tcp).await,
+        Ok(()) => copy_stream(&mut send, &mut recv, &mut tcp).await,
         Err(error) => {
             let _ = send.reset(STREAM_FAILED);
             Err(error)
