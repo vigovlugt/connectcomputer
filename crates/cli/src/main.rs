@@ -208,7 +208,19 @@ async fn main() -> Result<()> {
     let mut app = Application::new();
     app.bind(cli.endpoint_key_file.as_deref()).await?;
 
-    match cli.command {
+    let result = tokio::select! {
+        result = run(&app, cli.command) => result,
+        _ = tokio::signal::ctrl_c() => {
+            println!("shutting down");
+            Ok(())
+        }
+    };
+    app.close().await;
+    result
+}
+
+async fn run(app: &Application, command: Command) -> Result<()> {
+    match command {
         Command::Host { ports } => {
             println!("endpoint id: {}", app.endpoint()?.id());
             app.online().await?;

@@ -20,7 +20,7 @@ pub use error::{Error, Result};
 pub use host::{Host, HostEvent, HostSession, IncomingClient};
 pub use iroh::{EndpointId, endpoint::StreamId};
 
-pub const ALPN: &[u8] = b"connect-computer/3";
+pub const ALPN: &[u8] = b"connect-computer/0";
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const EVENT_CAPACITY: usize = 1024;
@@ -102,6 +102,12 @@ impl Application {
 
     pub fn client(&self) -> Result<Client> {
         Ok(Client::new(self.endpoint()?.clone()))
+    }
+
+    pub async fn close(&self) {
+        if let Some(endpoint) = &self.endpoint {
+            endpoint.close().await;
+        }
     }
 
     pub fn endpoint(&self) -> Result<&Endpoint> {

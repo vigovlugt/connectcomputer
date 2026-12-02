@@ -151,7 +151,9 @@ impl HostSession {
         let error = loop {
             let (send, recv) = match self.connection.accept_bi().await {
                 Ok(streams) => streams,
-                Err(ConnectionError::ApplicationClosed(_)) => break None,
+                Err(ConnectionError::ApplicationClosed(_) | ConnectionError::LocallyClosed) => {
+                    break None;
+                }
                 Err(error) => break Some(Arc::new(Error::from(error))),
             };
             tokio::spawn(forward_stream(
