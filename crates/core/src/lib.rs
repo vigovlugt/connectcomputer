@@ -1,5 +1,6 @@
 mod client;
 mod computer;
+mod data_dir;
 mod error;
 mod host;
 pub mod secret_key;
@@ -7,6 +8,7 @@ mod shared;
 
 pub use client::{Client, ClientEvent, ClientHandle, PortMapping};
 pub use computer::Computer;
+pub use data_dir::data_dir;
 pub use error::{Error, Result};
 pub use host::{Host, HostEvent, HostHandle};
 pub use iroh::EndpointId;

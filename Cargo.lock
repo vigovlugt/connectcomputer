@@ -1198,6 +1198,8 @@ dependencies = [
  "clap",
  "connect-computer-core",
  "gpui-kit",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 

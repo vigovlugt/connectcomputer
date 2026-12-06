@@ -21,6 +21,7 @@ use tokio::{runtime::Handle, sync::broadcast::error::RecvError, task::JoinHandle
 use crate::components::{
     Card, CardContent, CardDescription, CardHeader, CardTitle, Identity, IdentityCard,
 };
+use crate::config::{self, Config, HostConfig};
 
 pub enum HostPageEvent {
     Stopped,
@@ -93,14 +94,24 @@ impl HostPage {
             ),
         ];
 
+        let host = cx.global::<Config>().host.clone();
+        let ports = host
+            .ports
+            .into_iter()
+            .map(|port| SharedPort {
+                port,
+                forward: None,
+            })
+            .collect();
+
         let mut page = Self {
             computer,
             runtime,
             hosting: None,
             generation: 0,
-            ports: Vec::new(),
-            allowed: Vec::new(),
-            allow_all: false,
+            ports,
+            allowed: host.allowed,
+            allow_all: host.allow_all,
             clients: Vec::new(),
             port_input,
             allow_input,
@@ -225,6 +236,7 @@ impl HostPage {
             port,
             forward: None,
         });
+        self.save_config(cx);
 
         if let Some(hosting) = &self.hosting {
             let handle = hosting.handle.clone();
@@ -257,6 +269,7 @@ impl HostPage {
         if let Some(id) = shared.forward {
             self.close_forward(id, cx);
         }
+        self.save_config(cx);
         cx.notify();
     }
 
@@ -293,6 +306,7 @@ impl HostPage {
         if !self.allowed.contains(&id) {
             self.allowed.push(id);
             self.sync_allowed();
+            self.save_config(cx);
         }
         cx.notify();
     }
@@ -300,6 +314,7 @@ impl HostPage {
     fn remove_allowed(&mut self, id: EndpointId, cx: &mut Context<Self>) {
         self.allowed.retain(|allowed| *allowed != id);
         self.sync_allowed();
+        self.save_config(cx);
         cx.notify();
     }
 
@@ -316,7 +331,17 @@ impl HostPage {
     fn set_allow_all(&mut self, allow_all: bool, cx: &mut Context<Self>) {
         self.allow_all = allow_all;
         self.sync_allowed();
+        self.save_config(cx);
         cx.notify();
+    }
+
+    fn save_config(&self, cx: &mut Context<Self>) {
+        let host = HostConfig {
+            ports: self.ports.iter().map(|shared| shared.port).collect(),
+            allowed: self.allowed.clone(),
+            allow_all: self.allow_all,
+        };
+        config::update_host(host, cx);
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {

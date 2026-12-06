@@ -5,9 +5,8 @@ use std::{
 
 use iroh::SecretKey;
 
-use crate::{Error, Result};
+use crate::{Error, Result, data_dir};
 
-const APP_DIR: &str = "connect-computer";
 const FILE_NAME: &str = "endpoint-key";
 
 /// Default location of the secret key, based on the user data directory:
@@ -15,8 +14,7 @@ const FILE_NAME: &str = "endpoint-key";
 /// - macOS: `~/Library/Application Support/connect-computer/endpoint-key`
 /// - Windows: `%APPDATA%\connect-computer\endpoint-key` (e.g. `C:\Users\<user>\AppData\Roaming\connect-computer\endpoint-key`)
 pub fn default_path() -> Result<PathBuf> {
-    let dir = dirs::data_dir().ok_or(Error::NoDataDir)?;
-    Ok(dir.join(APP_DIR).join(FILE_NAME))
+    Ok(data_dir()?.join(FILE_NAME))
 }
 
 pub fn load(path: Option<&Path>) -> Result<SecretKey> {

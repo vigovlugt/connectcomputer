@@ -1,4 +1,5 @@
 mod components;
+mod config;
 mod fonts;
 mod pages;
 mod theme;
@@ -162,6 +163,7 @@ fn main() {
         .run(|cx| {
             gpui_kit::init(cx);
             theme::init(cx);
+            config::init(cx);
             fonts::init(cx);
             let bounds = Bounds::centered(None, size(px(720.), px(520.)), cx);
             gpui_kit::open_window(
