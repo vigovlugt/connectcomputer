@@ -1,11 +1,14 @@
+use std::collections::HashMap;
+
 use iroh::{
     EndpointId,
-    endpoint::{Connection, Incoming, SendStream},
+    endpoint::{Connection, Incoming, SendStream, StreamId},
 };
 use tokio::{sync::mpsc, time::timeout};
 
+use super::stream::{self, StreamEvent, StreamHandle};
 use crate::{
-    Error, Forward, ForwardId, HostInfo, Result,
+    Error, Forward, ForwardId, HostInfo, Port, Protocol, Result,
     shared::{
         constants::HANDSHAKE_TIMEOUT,
         protocol::{
@@ -76,14 +79,23 @@ async fn handshake(
 
     let (mut control_send, mut control_recv) = connection.accept_bi().await?;
     let ClientHello {} = read_message(&mut control_recv).await?;
+    let forward_ports = forwards
+        .iter()
+        .map(|forward| (forward.id, forward.port))
+        .collect();
     let host_info = HostInfo { forwards };
     write_message(&mut control_send, &HostHello { host_info }).await?;
 
+    let (stream_events_tx, stream_events) = mpsc::unbounded_channel();
     Ok(HostSession {
         connection,
         control_send,
         control_recv: message_reader(control_recv),
         commands,
+        forwards: forward_ports,
+        streams: HashMap::new(),
+        stream_events_tx,
+        stream_events,
     })
 }
 
@@ -92,6 +104,10 @@ struct HostSession {
     control_send: SendStream,
     control_recv: MessageReader,
     commands: mpsc::UnboundedReceiver<SessionCommand>,
+    forwards: HashMap<ForwardId, Port>,
+    streams: HashMap<StreamId, StreamHandle>,
+    stream_events_tx: mpsc::UnboundedSender<(StreamId, StreamEvent)>,
+    stream_events: mpsc::UnboundedReceiver<(StreamId, StreamEvent)>,
 }
 
 impl HostSession {
@@ -102,10 +118,27 @@ impl HostSession {
                     Ok(message) => match message {},
                     Err(_) => break,
                 },
+                accepted = self.connection.accept_bi() => match accepted {
+                    Ok((send, recv)) => {
+                        let id = send.id();
+                        let stream = stream::spawn(send, recv, self.stream_events_tx.clone());
+                        self.streams.insert(id, stream);
+                    }
+                    Err(_) => break,
+                },
+                Some((id, event)) = self.stream_events.recv() => {
+                    self.handle_stream_event(id, event);
+                }
                 command = self.commands.recv() => {
                     let message = match command {
-                        Some(SessionCommand::ForwardOpened(forward)) => HostMessage::ForwardOpened(forward),
-                        Some(SessionCommand::ForwardClosed(id)) => HostMessage::ForwardClosed(id),
+                        Some(SessionCommand::ForwardOpened(forward)) => {
+                            self.forwards.insert(forward.id, forward.port);
+                            HostMessage::ForwardOpened(forward)
+                        }
+                        Some(SessionCommand::ForwardClosed(id)) => {
+                            self.close_forward(id);
+                            HostMessage::ForwardClosed(id)
+                        }
                         Some(SessionCommand::Accept { .. }) => continue,
                         Some(SessionCommand::NotAllowed) => {
                             self.connection.close(CLOSE_NOT_ALLOWED, b"not allowed");
@@ -123,6 +156,34 @@ impl HostSession {
         if self.connection.close_reason().is_none() {
             self.connection
                 .close(CLOSE_PROTOCOL_ERROR, b"protocol error");
+        }
+    }
+
+    fn handle_stream_event(&mut self, id: StreamId, event: StreamEvent) {
+        match event {
+            StreamEvent::Identified { forward } => {
+                let Some(stream) = self.streams.get_mut(&id) else {
+                    return;
+                };
+                match self.forwards.get(&forward) {
+                    Some(port) if port.protocol == Protocol::Tcp => {
+                        stream.connect(forward, port.number)
+                    }
+                    _ => stream.reject(),
+                }
+            }
+            StreamEvent::Closed => {
+                self.streams.remove(&id);
+            }
+        }
+    }
+
+    fn close_forward(&mut self, id: ForwardId) {
+        self.forwards.remove(&id);
+        for stream in self.streams.values() {
+            if stream.forward == Some(id) {
+                stream.close();
+            }
         }
     }
 }
