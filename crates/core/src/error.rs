@@ -28,8 +28,6 @@ pub enum Error {
     Postcard(#[from] postcard::Error),
     #[error("message is too large to send")]
     MessageTooLarge,
-    // #[error("port {0} was closed by the host")]
-    // PortClosed(crate::Port),
     #[error("failed to listen on 127.0.0.1:{port}")]
     Listen {
         port: u16,

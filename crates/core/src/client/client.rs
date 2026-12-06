@@ -124,12 +124,8 @@ impl Client {
         let (control_send, control_recv, host_info) = match handshake {
             Ok(handshake) => handshake,
             Err(error) => {
-                return Err(match connection.close_reason() {
-                    Some(ConnectionError::ApplicationClosed(close))
-                        if close.error_code == CLOSE_NOT_ALLOWED =>
-                    {
-                        Error::NotAllowedByHost
-                    }
+                return Err(match close_result(&connection) {
+                    Some(Err(close_error)) => close_error,
                     _ => error,
                 });
             }
@@ -303,20 +299,11 @@ impl Client {
     }
 
     fn disconnect_result(&self, error: Error) -> Result<()> {
-        match self.connection.close_reason() {
-            Some(ConnectionError::ApplicationClosed(close))
-                if close.error_code == CLOSE_NOT_ALLOWED =>
-            {
-                Err(Error::NotAllowedByHost)
-            }
-            Some(ConnectionError::ApplicationClosed(_) | ConnectionError::LocallyClosed) => Ok(()),
-            Some(reason) => Err(reason.into()),
-            None => {
-                self.connection
-                    .close(CLOSE_PROTOCOL_ERROR, b"protocol error");
-                Err(error)
-            }
-        }
+        close_result(&self.connection).unwrap_or_else(|| {
+            self.connection
+                .close(CLOSE_PROTOCOL_ERROR, b"protocol error");
+            Err(error)
+        })
     }
 }
 
@@ -331,4 +318,14 @@ fn local_ports(mappings: &[PortMapping], remote: u16) -> Vec<u16> {
     } else {
         ports
     }
+}
+
+fn close_result(connection: &Connection) -> Option<Result<()>> {
+    Some(match connection.close_reason()? {
+        ConnectionError::ApplicationClosed(close) if close.error_code == CLOSE_NOT_ALLOWED => {
+            Err(Error::NotAllowedByHost)
+        }
+        ConnectionError::ApplicationClosed(_) | ConnectionError::LocallyClosed => Ok(()),
+        reason => Err(reason.into()),
+    })
 }

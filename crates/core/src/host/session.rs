@@ -12,8 +12,8 @@ use crate::{
     shared::{
         constants::HANDSHAKE_TIMEOUT,
         protocol::{
-            CLOSE_NOT_ALLOWED, CLOSE_PROTOCOL_ERROR, ClientHello, ClientMessage, HostHello,
-            HostMessage,
+            CLOSE_DISCONNECTED, CLOSE_NOT_ALLOWED, CLOSE_PROTOCOL_ERROR, ClientHello,
+            ClientMessage, HostHello, HostMessage,
         },
         utils::{MessageReader, message_reader, next_message, read_message, write_message},
     },
@@ -144,7 +144,10 @@ impl HostSession {
                             self.connection.close(CLOSE_NOT_ALLOWED, b"not allowed");
                             break;
                         }
-                        None => break,
+                        None => {
+                            self.connection.close(CLOSE_DISCONNECTED, b"host stopped");
+                            break;
+                        }
                     };
                     if write_message(&mut self.control_send, &message).await.is_err() {
                         break;
