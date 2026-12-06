@@ -79,6 +79,7 @@ pub(crate) struct StreamHeader {
 }
 
 pub(crate) const CLOSE_NOT_ALLOWED: VarInt = VarInt::from_u32(1);
+pub(crate) const CLOSE_PROTOCOL_ERROR: VarInt = VarInt::from_u32(2);
 
 pub(crate) const RESET_STREAM_FAILED: VarInt = VarInt::from_u32(1);
 pub(crate) const RESET_UNKNOWN_FORWARD: VarInt = VarInt::from_u32(2);

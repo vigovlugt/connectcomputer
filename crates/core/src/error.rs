@@ -14,6 +14,8 @@ pub enum Error {
     Connection(#[from] ConnectionError),
     #[error("handshake timed out")]
     HandshakeTimeout,
+    #[error("the host is not running")]
+    HostStopped,
     #[error("client {0} is not in the allow list")]
     NotAllowed(iroh::EndpointId),
     #[error(

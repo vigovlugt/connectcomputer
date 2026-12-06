@@ -7,6 +7,7 @@ mod shared;
 
 pub use computer::Computer;
 pub use error::{Error, Result};
+pub use host::{Host, HostEvent, HostHandle};
 pub use iroh::{EndpointId, endpoint::StreamId};
 pub use shared::{
     constants::ALPN,
