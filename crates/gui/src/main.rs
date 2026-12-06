@@ -1,18 +1,22 @@
 mod components;
 mod config;
+mod error;
 mod fonts;
 mod pages;
 mod theme;
 
-use std::{error::Error as StdError, path::PathBuf};
+use std::path::PathBuf;
 
 use clap::Parser;
 
-use components::{ConnectCard, HostCard, Identity, IdentityCard, MAX_WIDTH, Navbar};
-use connect_computer_core::Computer;
+use components::{
+    ConnectCard, ConnectCardEvent, HostCard, Identity, IdentityCard, MAX_WIDTH, Navbar,
+};
+use connect_computer_core::{Computer, EndpointId};
+use error::describe;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::*;
-use pages::{HostPage, HostPageEvent};
+use pages::{ConnectPage, ConnectPageEvent, HostPage, HostPageEvent};
 use tokio::runtime::Runtime;
 
 #[derive(Parser)]
@@ -29,6 +33,7 @@ struct Args {
 enum Page {
     Home,
     Host,
+    Connect,
 }
 
 struct ConnectComputer {
@@ -38,6 +43,7 @@ struct ConnectComputer {
     page: Page,
     connect_card: Entity<ConnectCard>,
     host_page: Option<Entity<HostPage>>,
+    connect_page: Option<(Entity<ConnectPage>, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -57,6 +63,8 @@ impl ConnectComputer {
                     Ok(Ok(computer)) => {
                         let id = computer.id();
                         this.computer = Some(computer);
+                        this.connect_card
+                            .update(cx, |card, cx| card.set_ready(true, cx));
                         Identity::Ready(id)
                     }
                     Ok(Err(error)) => Identity::Failed(describe(&error).into()),
@@ -67,15 +75,47 @@ impl ConnectComputer {
         })
         .detach();
 
+        let connect_card = cx.new(|cx| ConnectCard::new(window, cx));
+        let subscriptions = vec![cx.subscribe_in(
+            &connect_card,
+            window,
+            |this, _, event: &ConnectCardEvent, window, cx| match event {
+                ConnectCardEvent::Connect(host_id) => this.open_connect(*host_id, window, cx),
+            },
+        )];
+
         Self {
             runtime,
             computer: None,
             identity: Identity::Starting,
             page: Page::Home,
-            connect_card: cx.new(|cx| ConnectCard::new(window, cx)),
+            connect_card,
             host_page: None,
-            _subscriptions: Vec::new(),
+            connect_page: None,
+            _subscriptions: subscriptions,
         }
+    }
+
+    fn open_connect(&mut self, host_id: EndpointId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(computer) = self.computer.clone() else {
+            return;
+        };
+        let runtime = self.runtime.handle().clone();
+        let connect_page = cx.new(|cx| ConnectPage::new(computer, runtime, host_id, window, cx));
+        let subscription =
+            cx.subscribe(
+                &connect_page,
+                |this, _, event: &ConnectPageEvent, cx| match event {
+                    ConnectPageEvent::Closed => {
+                        this.connect_page = None;
+                        this.page = Page::Home;
+                        cx.notify();
+                    }
+                },
+            );
+        self.connect_page = Some((connect_page, subscription));
+        self.page = Page::Connect;
+        cx.notify();
     }
 
     fn open_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -139,21 +179,15 @@ impl Render for ConnectComputer {
                                 Some(host_page) => host_page.clone().into_any_element(),
                                 None => self.render_home(cx),
                             },
+                            Page::Connect => match &self.connect_page {
+                                Some((connect_page, _)) => connect_page.clone().into_any_element(),
+                                None => self.render_home(cx),
+                            },
                             Page::Home => self.render_home(cx),
                         }),
                     )),
             )
     }
-}
-
-fn describe(error: &dyn StdError) -> String {
-    let mut description = error.to_string();
-    let mut source = error.source();
-    while let Some(error) = source {
-        description.push_str(&format!(": {error}"));
-        source = error.source();
-    }
-    description
 }
 
 fn main() {

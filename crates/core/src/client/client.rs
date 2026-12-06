@@ -9,6 +9,7 @@ use iroh::{
     EndpointId,
     endpoint::{Connection, ConnectionError, SendStream},
 };
+use serde::{Deserialize, Serialize};
 use tokio::{
     sync::{broadcast, mpsc},
     time::timeout,
@@ -27,7 +28,7 @@ use crate::{
     },
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PortMapping {
     pub local: u16,
     pub remote: u16,

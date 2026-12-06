@@ -1,15 +1,21 @@
-use std::{fs, io, path::PathBuf};
+use std::{
+    fs, io,
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
-use connect_computer_core::{EndpointId, Port, data_dir};
+use connect_computer_core::{EndpointId, Port, PortMapping, data_dir};
 use gpui_kit::{App, BorrowAppContext, Global};
 use serde::{Deserialize, Serialize};
 
 const FILE_NAME: &str = "gui-config.json";
+const RECENT_HOSTS: usize = 10;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub host: HostConfig,
+    pub client: ClientConfig,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -18,6 +24,31 @@ pub struct HostConfig {
     pub ports: Vec<Port>,
     pub allowed: Vec<EndpointId>,
     pub allow_all: bool,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClientConfig {
+    pub recent: Vec<RemoteConfig>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct RemoteConfig {
+    pub id: EndpointId,
+    #[serde(default)]
+    pub mappings: Vec<PortMapping>,
+    #[serde(default)]
+    pub last_connected: u64,
+}
+
+impl ClientConfig {
+    pub fn mappings(&self, id: EndpointId) -> Vec<PortMapping> {
+        self.recent
+            .iter()
+            .find(|remote| remote.id == id)
+            .map(|remote| remote.mappings.clone())
+            .unwrap_or_default()
+    }
 }
 
 impl Global for Config {}
@@ -70,4 +101,34 @@ pub fn update_host(host: HostConfig, cx: &mut App) {
         config.host = host;
         config.save();
     });
+}
+
+pub fn update_remote(id: EndpointId, mappings: Vec<PortMapping>, cx: &mut App) {
+    cx.update_global(|config: &mut Config, _| {
+        let recent = &mut config.client.recent;
+        recent.retain(|remote| remote.id != id);
+        recent.insert(
+            0,
+            RemoteConfig {
+                id,
+                mappings,
+                last_connected: now(),
+            },
+        );
+        recent.truncate(RECENT_HOSTS);
+        config.save();
+    });
+}
+
+pub fn forget_remote(id: EndpointId, cx: &mut App) {
+    cx.update_global(|config: &mut Config, _| {
+        config.client.recent.retain(|remote| remote.id != id);
+        config.save();
+    });
+}
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs())
 }

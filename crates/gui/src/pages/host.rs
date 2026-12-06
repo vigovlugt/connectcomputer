@@ -5,10 +5,9 @@ use connect_computer_core::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, Sizable, WindowExt,
+    ActiveTheme, Sizable, WindowExt,
     button::{Button, ButtonVariants},
-    h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{InputEvent, InputState},
     notification::Notification,
     switch::Switch,
     tag::Tag,
@@ -20,6 +19,10 @@ use tokio::{runtime::Handle, sync::broadcast::error::RecvError, task::JoinHandle
 
 use crate::components::{
     Card, CardContent, CardDescription, CardHeader, CardTitle, Identity, IdentityCard,
+    widgets::{
+        copyable_id, empty_state, header_button, icon_tile, input_row, list_row, page_header,
+        status_label,
+    },
 };
 use crate::config::{self, Config, HostConfig};
 
@@ -345,31 +348,15 @@ impl HostPage {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .items_center()
-            .gap_3()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Hosting this computer"),
-            )
-            .child(
-                Button::new("stop-hosting")
-                    .outline()
-                    .h_8()
-                    .px_3()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .icon(IconName::Square)
-                    .label("Stop hosting")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.stop(cx);
-                        cx.emit(HostPageEvent::Stopped);
-                    })),
-            )
+        page_header(
+            "Hosting this computer",
+            header_button("stop-hosting", IconName::Square, "Stop hosting").on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.stop(cx);
+                    cx.emit(HostPageEvent::Stopped);
+                },
+            )),
+        )
     }
 
     fn render_ports(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -390,15 +377,7 @@ impl HostPage {
                         .child(port.number.to_string()),
                 )
                 .child(Tag::secondary().small().rounded_full().child("TCP"))
-                .child(
-                    h_flex()
-                        .w(px(64.))
-                        .gap_1p5()
-                        .text_xs()
-                        .text_color(color)
-                        .child(status_dot(color))
-                        .child(state),
-                )
+                .child(status_label(state, color).w(px(64.)))
                 .child(
                     Button::new(SharedString::from(format!("remove-port-{}", port.number)))
                         .ghost()
@@ -450,14 +429,7 @@ impl HostPage {
                     .pr_3()
                     .child(icon_tile(IconName::User, cx))
                     .child(copyable_id("client", *client, cx))
-                    .child(
-                        h_flex()
-                            .gap_1p5()
-                            .text_xs()
-                            .text_color(theme.success)
-                            .child(status_dot(theme.success))
-                            .child("Connected"),
-                    )
+                    .child(status_label("Connected", theme.success))
                     .into_any_element()
             })
             .collect();
@@ -562,109 +534,4 @@ impl Render for HostPage {
             .child(self.render_clients(cx))
             .child(self.render_allowed(cx))
     }
-}
-
-fn status_dot(color: Hsla) -> Div {
-    div().flex_none().size_1p5().rounded_full().bg(color)
-}
-
-fn icon_tile(icon: IconName, cx: &App) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size_7()
-        .rounded_md()
-        .bg(cx.theme().secondary)
-        .child(Icon::new(icon).xsmall())
-}
-
-fn copyable_id(prefix: &str, id: EndpointId, cx: &App) -> Stateful<Div> {
-    let theme = cx.theme();
-    let id = id.to_string();
-    let copied = id.clone();
-    div()
-        .id(SharedString::from(format!("{prefix}-{id}")))
-        .flex_1()
-        .min_w_0()
-        .truncate()
-        .cursor_pointer()
-        .font_family(theme.mono_font_family.clone())
-        .text_xs()
-        .text_color(theme.muted_foreground)
-        .hover(|style| style.text_color(theme.foreground))
-        .on_click(move |_, window, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-            window.push_notification(Notification::success("Computer ID copied to clipboard"), cx);
-        })
-        .child(id)
-}
-
-fn list_row(cx: &App) -> Div {
-    let theme = cx.theme();
-    h_flex()
-        .items_center()
-        .gap_3()
-        .pl_1p5()
-        .pr_1()
-        .py_1p5()
-        .rounded_lg()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.background.opacity(0.6))
-        .text_sm()
-}
-
-fn empty_state(message: &'static str, cx: &App) -> Div {
-    let theme = cx.theme();
-    div()
-        .py_5()
-        .px_4()
-        .rounded_lg()
-        .border_1()
-        .border_color(theme.border)
-        .text_center()
-        .text_sm()
-        .text_color(theme.muted_foreground)
-        .child(message)
-}
-
-fn input_row(
-    input: &Entity<InputState>,
-    id: &'static str,
-    error: Option<SharedString>,
-    on_add: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> Div {
-    let theme = cx.theme();
-    let empty = input.read(cx).value().trim().is_empty();
-    v_flex()
-        .gap_1p5()
-        .child(
-            h_flex()
-                .gap_2()
-                .child(
-                    Input::new(input)
-                        .flex_1()
-                        .h_9()
-                        .text_sm()
-                        .font_family(theme.mono_font_family.clone())
-                        .bg(theme.background),
-                )
-                .child(
-                    Button::new(id)
-                        .outline()
-                        .h_9()
-                        .px_3()
-                        .text_sm()
-                        .icon(IconName::Plus)
-                        .label("Add")
-                        .disabled(empty)
-                        .on_click(on_add),
-                ),
-        )
-        .when_some(error, |this, error| {
-            this.child(div().text_xs().text_color(theme.danger).child(error))
-        })
 }
