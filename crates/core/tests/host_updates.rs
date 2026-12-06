@@ -1,6 +1,8 @@
 use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 
-use connect_computer_core::{Application, ClientEvent, Error, Port, PortMapping, Protocol};
+use connect_computer_core::{
+    Client, ClientEvent, Computer, Error, Host, Port, PortMapping, Protocol,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -51,23 +53,18 @@ async fn ports_open_and_close_dynamically() {
         }
     });
 
-    let mut host_app = Application::new();
-    host_app.bind(Some(&key_file("host"))).await.unwrap();
-    host_app.online().await.unwrap();
-    let host = Arc::new(host_app.host(Vec::new(), None).unwrap());
+    let host_computer = Computer::bind(Some(&key_file("host"))).await.unwrap();
+    host_computer.online().await;
+    let host = Arc::new(Host::new(&host_computer, Vec::new(), None));
     tokio::spawn({
         let host = host.clone();
         async move { host.run().await }
     });
 
-    let mut client_app = Application::new();
-    client_app.bind(Some(&key_file("client"))).await.unwrap();
-    let client = client_app.client().unwrap();
+    let client_computer = Computer::bind(Some(&key_file("client"))).await.unwrap();
+    let client = Client::new(&client_computer);
     let mut events = client.subscribe();
-    let session = client
-        .connect(host_app.endpoint().unwrap().id())
-        .await
-        .unwrap();
+    let session = client.connect(host_computer.id()).await.unwrap();
     assert!(session.host_info().ports.is_empty());
     let local = free_port().await;
     let mappings = vec![PortMapping {
@@ -114,31 +111,28 @@ async fn ports_open_and_close_dynamically() {
         .unwrap();
     assert_eq!(&greeting, b"hello");
 
-    client_app.close().await;
-    host_app.close().await;
+    client_computer.close().await;
+    host_computer.close().await;
     let _ = std::fs::remove_file(key_file("host"));
     let _ = std::fs::remove_file(key_file("client"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn removed_clients_are_disconnected() {
-    let mut host_app = Application::new();
-    host_app.bind(Some(&key_file("allow-host"))).await.unwrap();
-    host_app.online().await.unwrap();
-    let host_id = host_app.endpoint().unwrap().id();
-    let host = Arc::new(host_app.host(Vec::new(), None).unwrap());
+    let host_computer = Computer::bind(Some(&key_file("allow-host"))).await.unwrap();
+    host_computer.online().await;
+    let host_id = host_computer.id();
+    let host = Arc::new(Host::new(&host_computer, Vec::new(), None));
     tokio::spawn({
         let host = host.clone();
         async move { host.run().await }
     });
 
-    let mut client_app = Application::new();
-    client_app
-        .bind(Some(&key_file("allow-client")))
+    let client_computer = Computer::bind(Some(&key_file("allow-client")))
         .await
         .unwrap();
-    let client_id = client_app.endpoint().unwrap().id();
-    let client = client_app.client().unwrap();
+    let client_id = client_computer.id();
+    let client = Client::new(&client_computer);
     let mut events = client.subscribe();
     let session = client.connect(host_id).await.unwrap();
     tokio::spawn(async move { session.run(&[]).await });
@@ -160,8 +154,8 @@ async fn removed_clients_are_disconnected() {
     host.set_allowed(Some(HashSet::from([client_id])));
     client.connect(host_id).await.unwrap();
 
-    client_app.close().await;
-    host_app.close().await;
+    client_computer.close().await;
+    host_computer.close().await;
     let _ = std::fs::remove_file(key_file("allow-host"));
     let _ = std::fs::remove_file(key_file("allow-client"));
 }

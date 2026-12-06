@@ -2,8 +2,8 @@ use std::{error::Error as StdError, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 use connect_computer_core::{
-    Application, ClientEvent, EndpointId, HostEvent, HostInfo, Port, PortMapping, Protocol, Result,
-    Traffic,
+    Client, ClientEvent, Computer, EndpointId, Host, HostEvent, HostInfo, Port, PortMapping,
+    Protocol, Result, Traffic,
 };
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
@@ -230,21 +230,20 @@ async fn print_events<T: Clone>(mut events: Receiver<T>, print: impl Fn(&T) -> b
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
-    let mut app = Application::new();
-
-    let result = match app.bind(cli.endpoint_key_file.as_deref()).await {
-        Ok(()) => {
-            tokio::select! {
-                result = run(&app, cli.command) => result,
+    let result = match Computer::bind(cli.endpoint_key_file.as_deref()).await {
+        Ok(computer) => {
+            let result = tokio::select! {
+                result = run(&computer, cli.command) => result,
                 _ = tokio::signal::ctrl_c() => {
                     println!("shutting down");
                     Ok(())
                 }
-            }
+            };
+            computer.close().await;
+            result
         }
         Err(error) => Err(error),
     };
-    app.close().await;
 
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -255,13 +254,13 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run(app: &Application, command: Command) -> Result<()> {
+async fn run(computer: &Computer, command: Command) -> Result<()> {
     match command {
         Command::Host { ports, allow } => {
-            println!("endpoint id: {}", app.endpoint()?.id());
-            app.online().await?;
+            println!("computer id: {}", computer.id());
+            computer.online().await;
             let allowed = (!allow.is_empty()).then(|| allow.into_iter().collect());
-            let host = app.host(ports, allowed)?;
+            let host = Host::new(computer, ports, allowed);
             tokio::spawn(print_events(host.subscribe(), |event| {
                 print_host_event(event);
                 true
@@ -283,8 +282,8 @@ async fn run(app: &Application, command: Command) -> Result<()> {
             host.run().await;
         }
         Command::Connect { computer_id, ports } => {
-            println!("endpoint id: {}", app.endpoint()?.id());
-            let client = app.client()?;
+            println!("computer id: {}", computer.id());
+            let client = Client::new(computer);
             let printer = tokio::spawn(print_events(client.subscribe(), |event| {
                 print_client_event(event);
                 !matches!(event, ClientEvent::Disconnected { .. })

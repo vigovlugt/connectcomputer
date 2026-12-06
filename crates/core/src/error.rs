@@ -34,8 +34,6 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
-    #[error("application not initialized; call bind() first")]
-    NotInitialized,
     #[error("could not determine the user data directory")]
     NoDataDir,
     #[error("secret key file {0} is invalid (expected 32 bytes)")]

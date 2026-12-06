@@ -5,14 +5,14 @@ mod theme;
 use std::error::Error as StdError;
 
 use components::{ConnectCard, HostCard, Identity, IdentityCard, MAX_WIDTH, Navbar};
-use connect_computer_core::Application;
+use connect_computer_core::Computer;
 use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::*;
 use tokio::runtime::Runtime;
 
 struct ConnectComputer {
     _runtime: Runtime,
-    application: Option<Application>,
+    computer: Option<Computer>,
     identity: Identity,
     connect_card: Entity<ConnectCard>,
 }
@@ -20,23 +20,17 @@ struct ConnectComputer {
 impl ConnectComputer {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let runtime = Runtime::new().expect("failed to start async runtime");
-        let bind = runtime.spawn(async {
-            let mut application = Application::new();
-            application.bind(None).await.map(|()| application)
-        });
+        let bind = runtime.spawn(Computer::bind(None));
 
         cx.spawn(async move |this, cx| {
             let result = bind.await;
             let _ = this.update(cx, |this, cx| {
                 this.identity = match result {
-                    Ok(Ok(application)) => match application.endpoint() {
-                        Ok(endpoint) => {
-                            let id = endpoint.id();
-                            this.application = Some(application);
-                            Identity::Ready(id)
-                        }
-                        Err(error) => Identity::Failed(describe(&error).into()),
-                    },
+                    Ok(Ok(computer)) => {
+                        let id = computer.id();
+                        this.computer = Some(computer);
+                        Identity::Ready(id)
+                    }
                     Ok(Err(error)) => Identity::Failed(describe(&error).into()),
                     Err(error) => Identity::Failed(describe(&error).into()),
                 };
@@ -47,7 +41,7 @@ impl ConnectComputer {
 
         Self {
             _runtime: runtime,
-            application: None,
+            computer: None,
             identity: Identity::Starting,
             connect_card: cx.new(|cx| ConnectCard::new(window, cx)),
         }

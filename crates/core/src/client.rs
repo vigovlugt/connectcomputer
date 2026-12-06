@@ -12,8 +12,9 @@ use tokio::{
 };
 
 use crate::{
-    ALPN, CLOSE_NOT_ALLOWED, ClientInfo, EVENT_CAPACITY, Error, HANDSHAKE_TIMEOUT, HostInfo, Port,
-    Protocol, Result, STREAM_FAILED, StreamInfo, Traffic, copy_stream, read_message, write_message,
+    ALPN, CLOSE_NOT_ALLOWED, ClientInfo, Computer, EVENT_CAPACITY, Error, HANDSHAKE_TIMEOUT,
+    HostInfo, Port, Protocol, Result, STREAM_FAILED, StreamInfo, Traffic, copy_stream,
+    read_message, write_message,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,9 +69,9 @@ pub struct Client {
 }
 
 impl Client {
-    pub(crate) fn new(endpoint: Endpoint) -> Self {
+    pub fn new(computer: &Computer) -> Self {
         Self {
-            endpoint,
+            endpoint: computer.endpoint().clone(),
             events: broadcast::channel(EVENT_CAPACITY).0,
         }
     }
