@@ -1,8 +1,8 @@
 use gpui_kit::component::{Colorize, Theme, ThemeMode};
 use gpui_kit::*;
 
-const PRIMARY: u32 = 0xff2056;
-const PRIMARY_FOREGROUND: u32 = 0xfff1f2;
+const PRIMARY: u32 = 0xf54900;
+const PRIMARY_FOREGROUND: u32 = 0xfff7ed;
 const BACKGROUND: u32 = 0x0a0a0a;
 const FOREGROUND: u32 = 0xfafafa;
 const CARD: u32 = 0x171717;

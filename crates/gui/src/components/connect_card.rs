@@ -66,12 +66,11 @@ impl Render for ConnectCard {
                         .child(
                             Button::new("connect")
                                 .primary()
-                                .large()
                                 .w_full()
-                                .h_10()
-                                .px_4()
+                                .h_8()
+                                .px_3()
                                 .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .label("Connect")
                                 .child(Icon::new(IconName::ArrowRight).small()),
                         ),

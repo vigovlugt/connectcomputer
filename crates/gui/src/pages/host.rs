@@ -10,6 +10,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputEvent, InputState},
     notification::Notification,
+    switch::Switch,
     tag::Tag,
     v_flex,
 };
@@ -50,6 +51,7 @@ pub struct HostPage {
     generation: u64,
     ports: Vec<SharedPort>,
     allowed: Vec<EndpointId>,
+    allow_all: bool,
     clients: Vec<EndpointId>,
     port_input: Entity<InputState>,
     allow_input: Entity<InputState>,
@@ -98,6 +100,7 @@ impl HostPage {
             generation: 0,
             ports: Vec::new(),
             allowed: Vec::new(),
+            allow_all: false,
             clients: Vec::new(),
             port_input,
             allow_input,
@@ -307,39 +310,26 @@ impl HostPage {
     }
 
     fn allowed_set(&self) -> Option<HashSet<EndpointId>> {
-        (!self.allowed.is_empty()).then(|| self.allowed.iter().copied().collect())
+        (!self.allow_all).then(|| self.allowed.iter().copied().collect())
+    }
+
+    fn set_allow_all(&mut self, allow_all: bool, cx: &mut Context<Self>) {
+        self.allow_all = allow_all;
+        self.sync_allowed();
+        cx.notify();
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let status = match self.clients.len() {
-            0 => "Live · waiting for connections".to_string(),
-            1 => "Live · 1 computer connected".to_string(),
-            count => format!("Live · {count} computers connected"),
-        };
-
         h_flex()
             .items_center()
             .gap_3()
             .child(
-                v_flex()
+                div()
                     .flex_1()
                     .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .text_xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Hosting this computer"),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_1p5()
-                            .text_sm()
-                            .text_color(theme.success)
-                            .child(status_dot(theme.success))
-                            .child(status),
-                    ),
+                    .text_xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Hosting this computer"),
             )
             .child(
                 Button::new("stop-hosting")
@@ -488,16 +478,10 @@ impl HostPage {
             })
             .collect();
 
-        let (description, tag) = if self.allowed.is_empty() {
-            (
-                "Anyone with your computer ID can connect",
-                Tag::warning().small().rounded_full().child("Open"),
-            )
+        let description = if self.allow_all {
+            "Anyone with your computer ID can connect"
         } else {
-            (
-                "Only these computers can connect",
-                Tag::success().small().rounded_full().child("Restricted"),
-            )
+            "Only these computers can connect"
         };
 
         Card::new()
@@ -506,24 +490,39 @@ impl HostPage {
                 CardHeader::new()
                     .title(CardTitle::new("Allow list"))
                     .description(CardDescription::new(description))
-                    .action(tag),
+                    .action(
+                        Switch::new("allow-all")
+                            .label("Allow anyone")
+                            .checked(self.allow_all)
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.set_allow_all(*checked, cx)
+                            })),
+                    ),
             )
-            .content(
-                CardContent::new().child(
-                    v_flex()
-                        .gap_3()
-                        .child(input_row(
-                            &self.allow_input,
-                            "add-allowed",
-                            self.allow_error.clone(),
-                            cx.listener(|this, _, window, cx| this.add_allowed(window, cx)),
-                            cx,
-                        ))
-                        .when(!rows.is_empty(), |this| {
-                            this.child(v_flex().gap_1p5().children(rows))
-                        }),
-                ),
-            )
+            .when(!self.allow_all, |card| {
+                card.content(
+                    CardContent::new().child(
+                        v_flex()
+                            .gap_3()
+                            .child(input_row(
+                                &self.allow_input,
+                                "add-allowed",
+                                self.allow_error.clone(),
+                                cx.listener(|this, _, window, cx| this.add_allowed(window, cx)),
+                                cx,
+                            ))
+                            .child(if rows.is_empty() {
+                                empty_state(
+                                    "No one can connect yet. Add a computer ID, or allow requests as they come in",
+                                    cx,
+                                )
+                                .into_any_element()
+                            } else {
+                                v_flex().gap_1p5().children(rows).into_any_element()
+                            }),
+                    ),
+                )
+            })
     }
 }
 
@@ -596,6 +595,7 @@ fn empty_state(message: &'static str, cx: &App) -> Div {
     let theme = cx.theme();
     div()
         .py_5()
+        .px_4()
         .rounded_lg()
         .border_1()
         .border_color(theme.border)

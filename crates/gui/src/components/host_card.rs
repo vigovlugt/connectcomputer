@@ -46,11 +46,10 @@ impl RenderOnce for HostCard {
 
         let mut button = Button::new("host")
             .primary()
-            .large()
             .h_8()
-            .px_4()
+            .px_3()
             .text_sm()
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(FontWeight::MEDIUM)
             .label("Host")
             .child(Icon::new(IconName::ArrowRight).small())
             .disabled(self.disabled);

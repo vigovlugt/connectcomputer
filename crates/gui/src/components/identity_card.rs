@@ -43,8 +43,12 @@ impl RenderOnce for IdentityCard {
                         .h_7()
                         .px_3()
                         .text_xs()
-                        .icon(IconName::Copy)
-                        .label("Copy")
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(Icon::new(IconName::Copy).small())
+                                .child("Copy"),
+                        )
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()))
                         }),
