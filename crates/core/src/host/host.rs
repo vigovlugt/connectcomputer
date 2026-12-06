@@ -4,13 +4,10 @@ use std::{
 };
 
 use iroh::{Endpoint, EndpointId, endpoint::Incoming};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, oneshot};
 
-use super::{
-    handle::{HostCommand, HostHandle},
-    session::{self, SessionCommand, SessionEvent},
-};
-use crate::{Computer, Error, Forward, ForwardId, Port, shared::constants::EVENT_CAPACITY};
+use super::session::{self, SessionCommand, SessionEvent, SessionHandle};
+use crate::{Computer, Error, Forward, ForwardId, Port, Result, shared::constants::EVENT_CAPACITY};
 
 #[derive(Debug, Clone)]
 pub enum HostEvent {
@@ -22,9 +19,50 @@ pub enum HostEvent {
 
 type Allowed = Option<HashSet<EndpointId>>;
 
-struct SessionHandle {
-    client_id: Option<EndpointId>,
-    commands: mpsc::UnboundedSender<SessionCommand>,
+enum HostCommand {
+    OpenForward {
+        port: Port,
+        reply: oneshot::Sender<ForwardId>,
+    },
+    CloseForward {
+        id: ForwardId,
+        reply: oneshot::Sender<bool>,
+    },
+    SetAllowed {
+        allowed: Allowed,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct HostHandle {
+    commands: mpsc::UnboundedSender<HostCommand>,
+    events: broadcast::Sender<HostEvent>,
+}
+
+impl HostHandle {
+    pub fn subscribe(&self) -> broadcast::Receiver<HostEvent> {
+        self.events.subscribe()
+    }
+
+    pub async fn open_forward(&self, port: Port) -> Result<ForwardId> {
+        let (reply, response) = oneshot::channel();
+        self.send(HostCommand::OpenForward { port, reply })?;
+        response.await.map_err(|_| Error::HostStopped)
+    }
+
+    pub async fn close_forward(&self, id: ForwardId) -> Result<bool> {
+        let (reply, response) = oneshot::channel();
+        self.send(HostCommand::CloseForward { id, reply })?;
+        response.await.map_err(|_| Error::HostStopped)
+    }
+
+    pub fn set_allowed(&self, allowed: Allowed) -> Result<()> {
+        self.send(HostCommand::SetAllowed { allowed })
+    }
+
+    fn send(&self, command: HostCommand) -> Result<()> {
+        self.commands.send(command).map_err(|_| Error::HostStopped)
+    }
 }
 
 pub struct Host {
@@ -65,7 +103,10 @@ impl Host {
     }
 
     pub fn handle(&self) -> HostHandle {
-        HostHandle::new(self.commands_tx.clone(), self.events.clone())
+        HostHandle {
+            commands: self.commands_tx.clone(),
+            events: self.events.clone(),
+        }
     }
 
     pub fn forwards(&self) -> Vec<Forward> {

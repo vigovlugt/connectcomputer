@@ -1,5 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
+    mem,
     net::SocketAddr,
     sync::Arc,
 };
@@ -13,10 +14,7 @@ use tokio::{
     time::timeout,
 };
 
-use super::{
-    handle::{ClientCommand, ClientHandle},
-    listener::Listener,
-};
+use super::listener::{self, ListenerEvent, ListenerHandle};
 use crate::{
     ALPN, Computer, Error, Forward, ForwardId, HostInfo, Protocol, Result,
     shared::{
@@ -56,7 +54,41 @@ pub enum ClientEvent {
         forward: Forward,
         local_addr: SocketAddr,
     },
+    StreamOpened {
+        forward: Forward,
+        peer: SocketAddr,
+    },
+    StreamClosed {
+        forward: Forward,
+        peer: SocketAddr,
+        error: Option<Arc<Error>>,
+    },
     Disconnected,
+}
+
+enum ClientCommand {
+    SetMappings(Vec<PortMapping>),
+    Disconnect,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClientHandle {
+    commands: mpsc::UnboundedSender<ClientCommand>,
+    events: broadcast::Sender<ClientEvent>,
+}
+
+impl ClientHandle {
+    pub fn subscribe(&self) -> broadcast::Receiver<ClientEvent> {
+        self.events.subscribe()
+    }
+
+    pub fn set_mappings(&self, mappings: Vec<PortMapping>) {
+        let _ = self.commands.send(ClientCommand::SetMappings(mappings));
+    }
+
+    pub fn disconnect(&self) {
+        let _ = self.commands.send(ClientCommand::Disconnect);
+    }
 }
 
 pub struct Client {
@@ -65,7 +97,9 @@ pub struct Client {
     control_recv: MessageReader,
     host_info: HostInfo,
     mappings: Vec<PortMapping>,
-    listeners: HashMap<(ForwardId, u16), Listener>,
+    listeners: HashMap<(ForwardId, u16), ListenerHandle>,
+    listener_events_tx: mpsc::UnboundedSender<(Forward, ListenerEvent)>,
+    listener_events: mpsc::UnboundedReceiver<(Forward, ListenerEvent)>,
     commands_tx: mpsc::UnboundedSender<ClientCommand>,
     commands: mpsc::UnboundedReceiver<ClientCommand>,
     events: broadcast::Sender<ClientEvent>,
@@ -102,6 +136,7 @@ impl Client {
         };
 
         let (commands_tx, commands) = mpsc::unbounded_channel();
+        let (listener_events_tx, listener_events) = mpsc::unbounded_channel();
         Ok(Self {
             connection,
             _control_send: control_send,
@@ -109,6 +144,8 @@ impl Client {
             host_info,
             mappings,
             listeners: HashMap::new(),
+            listener_events_tx,
+            listener_events,
             commands_tx,
             commands,
             events: broadcast::channel(EVENT_CAPACITY).0,
@@ -116,7 +153,10 @@ impl Client {
     }
 
     pub fn handle(&self) -> ClientHandle {
-        ClientHandle::new(self.commands_tx.clone(), self.events.clone())
+        ClientHandle {
+            commands: self.commands_tx.clone(),
+            events: self.events.clone(),
+        }
     }
 
     pub fn host_id(&self) -> EndpointId {
@@ -138,21 +178,24 @@ impl Client {
                     }
                     Err(error) => break self.disconnect_result(error),
                 },
+                Some((forward, event)) = self.listener_events.recv() => {
+                    self.handle_listener_event(forward, event);
+                }
                 Some(command) = self.commands.recv() => match command {
                     ClientCommand::SetMappings(mappings) => {
                         self.mappings = mappings;
                         self.sync_listeners().await;
                     }
-                    ClientCommand::Disconnect => {
-                        self.connection.close(CLOSE_DISCONNECTED, b"disconnected");
-                        break Ok(());
-                    }
+                    ClientCommand::Disconnect => break Ok(()),
                 },
             }
         };
 
-        for (_, listener) in self.listeners.drain() {
-            stop_listener(&self.events, listener).await;
+        for listener in mem::take(&mut self.listeners).into_values() {
+            self.stop_listener(listener).await;
+        }
+        if self.connection.close_reason().is_none() {
+            self.connection.close(CLOSE_DISCONNECTED, b"disconnected");
         }
         let _ = self.events.send(ClientEvent::Disconnected);
         result
@@ -172,6 +215,31 @@ impl Client {
                 }
             }
         }
+    }
+
+    async fn stop_listener(&mut self, listener: ListenerHandle) {
+        let forward = listener.forward;
+        let local_addr = listener.local_addr;
+        listener.stop().await;
+        while let Ok((forward, event)) = self.listener_events.try_recv() {
+            self.handle_listener_event(forward, event);
+        }
+        let _ = self.events.send(ClientEvent::StoppedListening {
+            forward,
+            local_addr,
+        });
+    }
+
+    fn handle_listener_event(&self, forward: Forward, event: ListenerEvent) {
+        let event = match event {
+            ListenerEvent::StreamOpened { peer } => ClientEvent::StreamOpened { forward, peer },
+            ListenerEvent::StreamClosed { peer, error } => ClientEvent::StreamClosed {
+                forward,
+                peer,
+                error: error.map(Arc::new),
+            },
+        };
+        let _ = self.events.send(event);
     }
 
     async fn sync_listeners(&mut self) {
@@ -199,7 +267,7 @@ impl Client {
             .collect();
         for key in stale {
             if let Some(listener) = self.listeners.remove(&key) {
-                stop_listener(&self.events, listener).await;
+                self.stop_listener(listener).await;
             }
         }
 
@@ -208,7 +276,14 @@ impl Client {
             if self.listeners.contains_key(&key) {
                 continue;
             }
-            match Listener::bind(forward, local_port).await {
+            match listener::spawn(
+                forward,
+                local_port,
+                self.connection.clone(),
+                self.listener_events_tx.clone(),
+            )
+            .await
+            {
                 Ok(listener) => {
                     let _ = self.events.send(ClientEvent::Listening {
                         forward,
@@ -243,16 +318,6 @@ impl Client {
             }
         }
     }
-}
-
-async fn stop_listener(events: &broadcast::Sender<ClientEvent>, listener: Listener) {
-    let forward = listener.forward;
-    let local_addr = listener.local_addr;
-    listener.stop().await;
-    let _ = events.send(ClientEvent::StoppedListening {
-        forward,
-        local_addr,
-    });
 }
 
 fn local_ports(mappings: &[PortMapping], remote: u16) -> Vec<u16> {

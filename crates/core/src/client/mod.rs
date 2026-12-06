@@ -1,6 +1,5 @@
 mod client;
-mod handle;
 mod listener;
+mod stream;
 
-pub use client::{Client, ClientEvent, PortMapping};
-pub use handle::ClientHandle;
+pub use client::{Client, ClientEvent, ClientHandle, PortMapping};

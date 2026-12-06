@@ -24,6 +24,11 @@ pub(super) enum SessionCommand {
     ForwardClosed(ForwardId),
 }
 
+pub(super) struct SessionHandle {
+    pub(super) client_id: Option<EndpointId>,
+    pub(super) commands: mpsc::UnboundedSender<SessionCommand>,
+}
+
 #[derive(Debug)]
 pub(super) enum SessionEvent {
     Identified { client_id: EndpointId },
