@@ -5,11 +5,13 @@ edition.workspace = true
 
 [dependencies]
 dirs = "7.0.0"
+futures-util = { version = "0.3.34", default-features = false }
 iroh = "1.5.0"
 postcard = { version = "1.2.0", features = ["alloc"] }
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["io-util", "net", "rt", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["codec"] }
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }

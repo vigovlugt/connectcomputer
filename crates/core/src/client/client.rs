@@ -6,7 +6,7 @@ use std::{
 
 use iroh::{
     EndpointId,
-    endpoint::{Connection, ConnectionError, RecvStream, SendStream},
+    endpoint::{Connection, ConnectionError, SendStream},
 };
 use tokio::{
     sync::{broadcast, mpsc},
@@ -25,7 +25,7 @@ use crate::{
             CLOSE_DISCONNECTED, CLOSE_NOT_ALLOWED, CLOSE_PROTOCOL_ERROR, ClientHello, HostHello,
             HostMessage,
         },
-        utils::{read_message, write_message},
+        utils::{MessageReader, message_reader, next_message, read_message, write_message},
     },
 };
 
@@ -62,7 +62,7 @@ pub enum ClientEvent {
 pub struct Client {
     connection: Connection,
     _control_send: SendStream,
-    host_messages: mpsc::UnboundedReceiver<Result<HostMessage>>,
+    control_recv: MessageReader,
     host_info: HostInfo,
     mappings: Vec<PortMapping>,
     listeners: HashMap<(ForwardId, u16), Listener>,
@@ -101,13 +101,11 @@ impl Client {
             }
         };
 
-        let (host_messages_tx, host_messages) = mpsc::unbounded_channel();
-        tokio::spawn(read_host_messages(control_recv, host_messages_tx));
         let (commands_tx, commands) = mpsc::unbounded_channel();
         Ok(Self {
             connection,
             _control_send: control_send,
-            host_messages,
+            control_recv: message_reader(control_recv),
             host_info,
             mappings,
             listeners: HashMap::new(),
@@ -133,7 +131,7 @@ impl Client {
         self.sync_listeners().await;
         let result = loop {
             tokio::select! {
-                Some(message) = self.host_messages.recv() => match message {
+                message = next_message(&mut self.control_recv) => match message {
                     Ok(message) => {
                         self.handle_host_message(message);
                         self.sync_listeners().await;
@@ -243,19 +241,6 @@ impl Client {
                     .close(CLOSE_PROTOCOL_ERROR, b"protocol error");
                 Err(error)
             }
-        }
-    }
-}
-
-async fn read_host_messages(
-    mut control_recv: RecvStream,
-    messages: mpsc::UnboundedSender<Result<HostMessage>>,
-) {
-    loop {
-        let message = read_message(&mut control_recv).await;
-        let failed = message.is_err();
-        if messages.send(message).is_err() || failed {
-            break;
         }
     }
 }

@@ -1,6 +1,6 @@
 use iroh::{
     EndpointId,
-    endpoint::{Connection, Incoming, RecvStream, SendStream},
+    endpoint::{Connection, Incoming, SendStream},
 };
 use tokio::{sync::mpsc, time::timeout};
 
@@ -12,7 +12,7 @@ use crate::{
             CLOSE_NOT_ALLOWED, CLOSE_PROTOCOL_ERROR, ClientHello, ClientMessage, HostHello,
             HostMessage,
         },
-        utils::{read_message, write_message},
+        utils::{MessageReader, message_reader, next_message, read_message, write_message},
     },
 };
 
@@ -77,7 +77,7 @@ async fn handshake(
     Ok(HostSession {
         connection,
         control_send,
-        control_recv,
+        control_recv: message_reader(control_recv),
         commands,
     })
 }
@@ -85,23 +85,18 @@ async fn handshake(
 struct HostSession {
     connection: Connection,
     control_send: SendStream,
-    control_recv: RecvStream,
+    control_recv: MessageReader,
     commands: mpsc::UnboundedReceiver<SessionCommand>,
 }
 
 impl HostSession {
     async fn run(mut self) {
-        let client_message = read_message::<ClientMessage>(&mut self.control_recv);
-        tokio::pin!(client_message);
-
         loop {
             tokio::select! {
-                result = &mut client_message => {
-                    match result {
-                        Ok(message) => match message {},
-                        Err(_) => break,
-                    }
-                }
+                message = next_message::<ClientMessage>(&mut self.control_recv) => match message {
+                    Ok(message) => match message {},
+                    Err(_) => break,
+                },
                 command = self.commands.recv() => {
                     let message = match command {
                         Some(SessionCommand::ForwardOpened(forward)) => HostMessage::ForwardOpened(forward),
