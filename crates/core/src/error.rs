@@ -12,7 +12,7 @@ pub enum Error {
     Accept(#[from] ConnectingError),
     #[error("connection to computer lost")]
     Connection(#[from] ConnectionError),
-    #[error("handshake timed out")]
+    #[error("the other computer did not respond in time; make sure it is hosting")]
     HandshakeTimeout,
     #[error("the host is not running")]
     HostStopped,

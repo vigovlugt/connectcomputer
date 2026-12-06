@@ -3,7 +3,9 @@ mod fonts;
 mod pages;
 mod theme;
 
-use std::error::Error as StdError;
+use std::{error::Error as StdError, path::PathBuf};
+
+use clap::Parser;
 
 use components::{ConnectCard, HostCard, Identity, IdentityCard, MAX_WIDTH, Navbar};
 use connect_computer_core::Computer;
@@ -11,6 +13,17 @@ use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::*;
 use pages::{HostPage, HostPageEvent};
 use tokio::runtime::Runtime;
+
+#[derive(Parser)]
+#[command(version, about)]
+struct Args {
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "File to load the endpoint key from, created if it does not exist"
+    )]
+    endpoint_key_file: Option<PathBuf>,
+}
 
 enum Page {
     Home,
@@ -28,9 +41,13 @@ struct ConnectComputer {
 }
 
 impl ConnectComputer {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        endpoint_key_file: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let runtime = Runtime::new().expect("failed to start async runtime");
-        let bind = runtime.spawn(Computer::bind(None));
+        let bind = runtime.spawn(async move { Computer::bind(endpoint_key_file.as_deref()).await });
 
         cx.spawn(async move |this, cx| {
             let result = bind.await;
@@ -80,7 +97,7 @@ impl ConnectComputer {
         } else if let Some(host_page) = &self.host_page {
             host_page.update(cx, |host_page, cx| {
                 if !host_page.is_hosting() {
-                    host_page.start(cx);
+                    host_page.start(window, cx);
                 }
             });
         }
@@ -108,7 +125,7 @@ impl Render for ConnectComputer {
         v_flex()
             .size_full()
             .bg(cx.theme().background)
-            .child(Navbar::new(self.identity.clone()))
+            .child(Navbar::new())
             .child(
                 div()
                     .id("content")
@@ -139,6 +156,7 @@ fn describe(error: &dyn StdError) -> String {
 }
 
 fn main() {
+    let args = Args::parse();
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
@@ -152,7 +170,7 @@ fn main() {
                     ..Default::default()
                 },
                 cx,
-                |window, cx| cx.new(|cx| ConnectComputer::new(window, cx)),
+                |window, cx| cx.new(|cx| ConnectComputer::new(args.endpoint_key_file, window, cx)),
             )
             .expect("failed to open window");
         });

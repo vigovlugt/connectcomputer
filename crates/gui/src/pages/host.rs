@@ -36,6 +36,8 @@ impl Drop for Hosting {
     }
 }
 
+struct RejectedNotification;
+
 struct SharedPort {
     port: Port,
     forward: Option<ForwardId>,
@@ -49,7 +51,6 @@ pub struct HostPage {
     ports: Vec<SharedPort>,
     allowed: Vec<EndpointId>,
     clients: Vec<EndpointId>,
-    rejected: Option<EndpointId>,
     port_input: Entity<InputState>,
     allow_input: Entity<InputState>,
     port_error: Option<SharedString>,
@@ -98,14 +99,13 @@ impl HostPage {
             ports: Vec::new(),
             allowed: Vec::new(),
             clients: Vec::new(),
-            rejected: None,
             port_input,
             allow_input,
             port_error: None,
             allow_error: None,
             _subscriptions: subscriptions,
         };
-        page.start(cx);
+        page.start(window, cx);
         page
     }
 
@@ -113,7 +113,7 @@ impl HostPage {
         self.hosting.is_some()
     }
 
-    pub fn start(&mut self, cx: &mut Context<Self>) {
+    pub fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ports = self.ports.iter().map(|shared| shared.port).collect();
         let mut host = Host::new(&self.computer, ports, self.allowed_set());
         for (shared, forward) in self.ports.iter_mut().zip(host.forwards()) {
@@ -126,16 +126,16 @@ impl HostPage {
         let generation = self.generation;
         self.hosting = Some(Hosting { handle, task });
 
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             loop {
                 let event = match events.recv().await {
                     Ok(event) => event,
                     Err(RecvError::Lagged(_)) => continue,
                     Err(RecvError::Closed) => break,
                 };
-                let updated = this.update(cx, |this, cx| {
+                let updated = this.update_in(cx, |this, window, cx| {
                     if this.generation == generation {
-                        this.handle_host_event(event);
+                        this.handle_host_event(event, window, cx);
                         cx.notify();
                     }
                 });
@@ -152,14 +152,13 @@ impl HostPage {
         self.hosting = None;
         self.generation += 1;
         self.clients.clear();
-        self.rejected = None;
         for shared in &mut self.ports {
             shared.forward = None;
         }
         cx.notify();
     }
 
-    fn handle_host_event(&mut self, event: HostEvent) {
+    fn handle_host_event(&mut self, event: HostEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             HostEvent::ClientConnected { client_id } => {
                 if !self.clients.contains(&client_id) {
@@ -169,9 +168,31 @@ impl HostPage {
             HostEvent::ClientDisconnected { client_id } => {
                 self.clients.retain(|client| *client != client_id);
             }
-            HostEvent::ClientRejected { client_id } => self.rejected = Some(client_id),
+            HostEvent::ClientRejected { client_id } => self.notify_rejected(client_id, window, cx),
             HostEvent::HandshakeFailed { .. } => {}
         }
+    }
+
+    fn notify_rejected(&self, client_id: EndpointId, window: &mut Window, cx: &mut Context<Self>) {
+        let page = cx.entity().downgrade();
+        let notification = Notification::warning(format!(
+            "{} tried to connect but is not on the allow list",
+            client_id.fmt_short()
+        ))
+        .title("Connection turned away")
+        .id1::<RejectedNotification>(SharedString::from(client_id.to_string()))
+        .action(move |_, _, cx| {
+            let page = page.clone();
+            Button::new("allow")
+                .primary()
+                .small()
+                .label("Allow")
+                .on_click(cx.listener(move |notification, _, window, cx| {
+                    let _ = page.update(cx, |page, cx| page.allow(client_id, cx));
+                    notification.dismiss(window, cx);
+                }))
+        });
+        window.push_notification(notification, cx);
     }
 
     fn add_port(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -262,8 +283,14 @@ impl HostPage {
         self.allow_error = None;
         self.allow_input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        self.allowed.push(id);
-        self.sync_allowed();
+        self.allow(id, cx);
+    }
+
+    fn allow(&mut self, id: EndpointId, cx: &mut Context<Self>) {
+        if !self.allowed.contains(&id) {
+            self.allowed.push(id);
+            self.sync_allowed();
+        }
         cx.notify();
     }
 
@@ -432,31 +459,11 @@ impl HostPage {
                             .child(self.clients.len().to_string()),
                     ),
             )
-            .content(
-                CardContent::new().child(
-                    v_flex()
-                        .gap_1p5()
-                        .child(if rows.is_empty() {
-                            empty_state("No one is connected yet", cx).into_any_element()
-                        } else {
-                            v_flex().gap_1p5().children(rows).into_any_element()
-                        })
-                        .when_some(self.rejected, |this, rejected| {
-                            this.child(
-                                h_flex()
-                                    .gap_1p5()
-                                    .pt_1()
-                                    .text_xs()
-                                    .text_color(theme.warning)
-                                    .child(Icon::new(IconName::TriangleAlert).xsmall())
-                                    .child(format!(
-                                        "Turned away {}, it is not on the allow list",
-                                        rejected.fmt_short()
-                                    )),
-                            )
-                        }),
-                ),
-            )
+            .content(CardContent::new().child(if rows.is_empty() {
+                empty_state("No one is connected yet", cx).into_any_element()
+            } else {
+                v_flex().gap_1p5().children(rows).into_any_element()
+            }))
     }
 
     fn render_allowed(&self, cx: &mut Context<Self>) -> impl IntoElement {

@@ -11,10 +11,7 @@ pub struct Computer {
 
 impl Computer {
     pub async fn bind(endpoint_key_file: Option<&Path>) -> Result<Self> {
-        let secret_key = match endpoint_key_file {
-            Some(path) => secret_key::load_or_create(path)?,
-            None => secret_key::load_or_create(&secret_key::default_path()?)?,
-        };
+        let secret_key = secret_key::load(endpoint_key_file)?;
         let endpoint = Endpoint::builder(presets::N0)
             .secret_key(secret_key)
             .alpns(vec![ALPN.to_vec()])

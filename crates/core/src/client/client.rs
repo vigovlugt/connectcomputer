@@ -111,7 +111,12 @@ impl Client {
         host_id: EndpointId,
         mappings: Vec<PortMapping>,
     ) -> Result<Self> {
-        let connection = computer.endpoint().connect(host_id, ALPN).await?;
+        let connection = timeout(
+            HANDSHAKE_TIMEOUT,
+            computer.endpoint().connect(host_id, ALPN),
+        )
+        .await
+        .map_err(|_| Error::HandshakeTimeout)??;
         let handshake = timeout(HANDSHAKE_TIMEOUT, async {
             let (mut control_send, mut control_recv) = connection.open_bi().await?;
             write_message(&mut control_send, &ClientHello {}).await?;

@@ -1195,6 +1195,7 @@ dependencies = [
 name = "connect-computer-gui"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "connect-computer-core",
  "gpui-kit",
  "tokio",

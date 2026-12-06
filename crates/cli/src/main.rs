@@ -1,9 +1,13 @@
-use std::{error::Error as StdError, path::PathBuf, process::ExitCode};
+use std::{
+    error::Error as StdError,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
-use clap::{Parser, Subcommand};
+use clap::{ArgGroup, Parser, Subcommand};
 use connect_computer_core::{
     Client, ClientEvent, Computer, EndpointId, Host, HostEvent, HostInfo, Port, PortMapping,
-    Protocol, Result,
+    Protocol, Result, secret_key,
 };
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
@@ -24,20 +28,29 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     #[command(about = "Host this computer so others can connect to it")]
+    #[command(group(ArgGroup::new("access").required(true).args(["allow", "allow_all"])))]
     Host {
         #[arg(
+            short = 'p',
+            long = "port",
             required = true,
             value_name = "PORT[/PROTOCOL]",
             value_parser = parse_port,
-            help = "Ports to expose, e.g. 25565 or 25565/tcp; the protocol defaults to tcp"
+            help = "Port to expose, e.g. 25565 or 25565/tcp; can be repeated. The protocol defaults to tcp"
         )]
         ports: Vec<Port>,
         #[arg(
             long,
             value_name = "ENDPOINT_ID",
-            help = "Only allow this client to connect; can be repeated. Without it, anyone with the endpoint id can connect"
+            help = "Only allow this client to connect; can be repeated"
         )]
         allow: Vec<EndpointId>,
+        #[arg(
+            long,
+            conflicts_with = "allow",
+            help = "Allow anyone with the endpoint id to connect"
+        )]
+        allow_all: bool,
     },
     #[command(about = "Connect to a hosted computer")]
     Connect {
@@ -52,6 +65,8 @@ enum Command {
         )]
         ports: Vec<PortMapping>,
     },
+    #[command(about = "Print the endpoint id of this computer")]
+    Whoami,
 }
 
 fn parse_port(value: &str) -> std::result::Result<Port, String> {
@@ -158,19 +173,27 @@ async fn print_events<T: Clone>(mut events: Receiver<T>, print: impl Fn(&T) -> b
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
-    let result = match Computer::bind(cli.endpoint_key_file.as_deref()).await {
-        Ok(computer) => {
-            let result = tokio::select! {
-                result = run(&computer, cli.command) => result,
-                _ = tokio::signal::ctrl_c() => {
-                    println!("shutting down");
-                    Ok(())
-                }
-            };
-            computer.close().await;
-            result
+    let key_file = cli.endpoint_key_file.as_deref();
+    let result = match cli.command {
+        Command::Whoami => {
+            secret_key::load(key_file).map(|secret_key| println!("{}", secret_key.public()))
         }
-        Err(error) => Err(error),
+        Command::Host {
+            ports,
+            allow,
+            allow_all,
+        } => {
+            with_computer(key_file, async |computer| {
+                host(computer, ports, allow, allow_all).await
+            })
+            .await
+        }
+        Command::Connect { computer_id, ports } => {
+            with_computer(key_file, async |computer| {
+                connect(computer, computer_id, ports).await
+            })
+            .await
+        }
     };
 
     match result {
@@ -182,47 +205,67 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run(computer: &Computer, command: Command) -> Result<()> {
+async fn with_computer(
+    key_file: Option<&Path>,
+    command: impl AsyncFnOnce(&Computer) -> Result<()>,
+) -> Result<()> {
+    let computer = Computer::bind(key_file).await?;
     println!("endpoint id: {}", computer.id());
-    match command {
-        Command::Host { ports, allow } => {
-            computer.online().await;
-            let allowed = (!allow.is_empty()).then(|| allow.into_iter().collect());
-            let mut host = Host::new(computer, ports, allowed);
-            tokio::spawn(print_events(host.handle().subscribe(), |event| {
-                print_host_event(event);
-                true
-            }));
-            for forward in host.forwards() {
-                println!("exposing {}", forward.port);
-            }
-            match host.allowed() {
-                Some(allowed) => {
-                    for client_id in allowed {
-                        println!("allowing {client_id}");
-                    }
-                }
-                None => {
-                    println!("warning: no --allow given, anyone with the endpoint id can connect")
-                }
-            }
-            println!("listening");
-            host.run().await;
+    let result = tokio::select! {
+        result = command(&computer) => result,
+        _ = tokio::signal::ctrl_c() => {
+            println!("shutting down");
+            Ok(())
         }
-        Command::Connect { computer_id, ports } => {
-            println!("connecting to {}", computer_id.fmt_short());
-            let client = Client::connect(computer, computer_id, ports).await?;
-            println!("connected to {}", client.host_id().fmt_short());
-            print_ports(client.host_info());
-            let printer = tokio::spawn(print_events(client.handle().subscribe(), |event| {
-                print_client_event(event);
-                !matches!(event, ClientEvent::Disconnected)
-            }));
-            client.run().await?;
-            let _ = printer.await;
-        }
-    }
+    };
+    computer.close().await;
+    result
+}
 
+async fn host(
+    computer: &Computer,
+    ports: Vec<Port>,
+    allow: Vec<EndpointId>,
+    allow_all: bool,
+) -> Result<()> {
+    computer.online().await;
+    let allowed = (!allow_all).then(|| allow.into_iter().collect());
+    let mut host = Host::new(computer, ports, allowed);
+    tokio::spawn(print_events(host.handle().subscribe(), |event| {
+        print_host_event(event);
+        true
+    }));
+    for forward in host.forwards() {
+        println!("exposing {}", forward.port);
+    }
+    match host.allowed() {
+        Some(allowed) => {
+            for client_id in allowed {
+                println!("allowing {client_id}");
+            }
+        }
+        None => println!("allowing anyone with the endpoint id to connect"),
+    }
+    println!("listening");
+    host.run().await;
+    Ok(())
+}
+
+async fn connect(
+    computer: &Computer,
+    computer_id: EndpointId,
+    ports: Vec<PortMapping>,
+) -> Result<()> {
+    println!("connecting to {}", computer_id.fmt_short());
+    let client = Client::connect(computer, computer_id, ports).await?;
+    println!("connected to {}", client.host_id().fmt_short());
+    print_ports(client.host_info());
+    let printer = tokio::spawn(print_events(client.handle().subscribe(), |event| {
+        print_client_event(event);
+        !matches!(event, ClientEvent::Disconnected)
+    }));
+    client.run().await?;
+    let _ = printer.await;
     Ok(())
 }
 

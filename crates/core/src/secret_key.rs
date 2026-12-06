@@ -19,6 +19,13 @@ pub fn default_path() -> Result<PathBuf> {
     Ok(dir.join(APP_DIR).join(FILE_NAME))
 }
 
+pub fn load(path: Option<&Path>) -> Result<SecretKey> {
+    match path {
+        Some(path) => load_or_create(path),
+        None => load_or_create(&default_path()?),
+    }
+}
+
 pub fn load_or_create(path: &Path) -> Result<SecretKey> {
     match fs::read(path) {
         Ok(bytes) => {
