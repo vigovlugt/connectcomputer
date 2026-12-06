@@ -8,4 +8,7 @@ mod shared;
 pub use computer::Computer;
 pub use error::{Error, Result};
 pub use iroh::{EndpointId, endpoint::StreamId};
-pub use shared::constants::ALPN;
+pub use shared::{
+    constants::ALPN,
+    protocol::{Forward, ForwardId, HostInfo, Port, Protocol},
+};
