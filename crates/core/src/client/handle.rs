@@ -1,8 +1,9 @@
 use tokio::sync::{broadcast, mpsc};
 
-use super::client::ClientEvent;
+use super::client::{ClientEvent, PortMapping};
 
 pub(super) enum ClientCommand {
+    SetMappings(Vec<PortMapping>),
     Disconnect,
 }
 
@@ -22,6 +23,10 @@ impl ClientHandle {
 
     pub fn subscribe(&self) -> broadcast::Receiver<ClientEvent> {
         self.events.subscribe()
+    }
+
+    pub fn set_mappings(&self, mappings: Vec<PortMapping>) {
+        let _ = self.commands.send(ClientCommand::SetMappings(mappings));
     }
 
     pub fn disconnect(&self) {

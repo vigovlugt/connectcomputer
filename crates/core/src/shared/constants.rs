@@ -4,3 +4,4 @@ pub const ALPN: &[u8] = b"connect-computer/2";
 
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const EVENT_CAPACITY: usize = 1024;
+pub(crate) const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
