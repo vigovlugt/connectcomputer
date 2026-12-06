@@ -2,7 +2,7 @@ use std::path::Path;
 
 use iroh::{Endpoint, EndpointId, endpoint::presets};
 
-use crate::{ALPN, Result, secret_key};
+use crate::{Result, secret_key, shared::constants::ALPN};
 
 #[derive(Debug, Clone)]
 pub struct Computer {

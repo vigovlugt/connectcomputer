@@ -65,7 +65,7 @@ async fn ports_open_and_close_dynamically() {
     let client = Client::new(&client_computer);
     let mut events = client.subscribe();
     let session = client.connect(host_computer.id()).await.unwrap();
-    assert!(session.host_info().ports.is_empty());
+    assert!(session.host_info().forwards.is_empty());
     let local = free_port().await;
     let mappings = vec![PortMapping {
         local,
@@ -73,10 +73,10 @@ async fn ports_open_and_close_dynamically() {
     }];
     tokio::spawn(async move { session.run(&mappings).await });
 
-    host.open_port(port);
+    let forward = host.open_forward(port);
     wait_for(
         &mut events,
-        |event| matches!(event, ClientEvent::Listening { remote, .. } if *remote == port),
+        |event| matches!(event, ClientEvent::Listening { forward: opened, .. } if opened.id == forward),
     )
     .await;
 
@@ -88,9 +88,9 @@ async fn ports_open_and_close_dynamically() {
         .unwrap();
     assert_eq!(&greeting, b"hello");
 
-    host.close_port(port);
+    assert!(host.close_forward(forward));
     wait_for(&mut events, |event| {
-        matches!(event, ClientEvent::StoppedListening { remote, error: None, .. } if *remote == port)
+        matches!(event, ClientEvent::StoppedListening { forward: closed, error: None, .. } if closed.id == forward)
     })
     .await;
 
@@ -98,10 +98,11 @@ async fn ports_open_and_close_dynamically() {
     assert!(matches!(read, Ok(0) | Err(_)));
     assert!(TcpStream::connect(("127.0.0.1", local)).await.is_err());
 
-    host.open_port(port);
+    let reopened = host.open_forward(port);
+    assert_ne!(reopened, forward);
     wait_for(
         &mut events,
-        |event| matches!(event, ClientEvent::Listening { remote, .. } if *remote == port),
+        |event| matches!(event, ClientEvent::Listening { forward: opened, .. } if opened.id == reopened),
     )
     .await;
     let mut tcp = TcpStream::connect(("127.0.0.1", local)).await.unwrap();

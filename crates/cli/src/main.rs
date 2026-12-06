@@ -123,18 +123,19 @@ fn print_host_event(event: &HostEvent) {
         HostEvent::StreamOpened {
             client_id,
             stream,
-            port,
+            forward,
         } => println!(
-            "client {} stream {}: forwarding to {port}",
+            "client {} stream {}: forwarding to {}",
             client_id.fmt_short(),
-            stream.index()
+            stream.index(),
+            forward.port
         ),
         HostEvent::StreamRejected {
             client_id,
             stream,
-            port,
+            forward,
         } => println!(
-            "client {} stream {}: rejected, {port} is not exposed",
+            "client {} stream {}: rejected, forward {forward} is not open",
             client_id.fmt_short(),
             stream.index()
         ),
@@ -161,7 +162,11 @@ fn print_host_event(event: &HostEvent) {
 }
 
 fn print_ports(host_info: &HostInfo) {
-    let ports: Vec<String> = host_info.ports.iter().map(Port::to_string).collect();
+    let ports: Vec<String> = host_info
+        .forwards
+        .iter()
+        .map(|forward| forward.port.to_string())
+        .collect();
     println!("open ports: {}", ports.join(", "));
 }
 
@@ -171,7 +176,6 @@ fn print_client_event(event: &ClientEvent) {
             println!("connected to {}", host_id.fmt_short());
             print_ports(host_info);
         }
-        ClientEvent::HostInfoChanged { host_info } => print_ports(host_info),
         ClientEvent::Disconnected { host_id, error } => match error {
             None => println!("disconnected from {}", host_id.fmt_short()),
             Some(error) => println!(
@@ -180,28 +184,39 @@ fn print_client_event(event: &ClientEvent) {
                 describe(&**error)
             ),
         },
-        ClientEvent::Listening { local_addr, remote } => {
-            println!("forwarding {local_addr} -> {remote}")
-        }
-        ClientEvent::ListenFailed { remote, error, .. } => {
-            println!("cannot forward {remote}: {}", describe(&**error))
+        ClientEvent::ForwardOpened { forward } => println!("host opened {}", forward.port),
+        ClientEvent::ForwardClosed { forward } => println!("host closed {}", forward.port),
+        ClientEvent::Listening {
+            local_addr,
+            forward,
+        } => println!("forwarding {local_addr} -> {}", forward.port),
+        ClientEvent::ListenFailed { forward, error, .. } => {
+            println!("cannot forward {}: {}", forward.port, describe(&**error))
         }
         ClientEvent::StoppedListening {
             local_addr,
-            remote,
+            forward,
             error,
         } => match error {
-            None => println!("stopped forwarding {local_addr} -> {remote}: closed by host"),
+            None => println!(
+                "stopped forwarding {local_addr} -> {}: closed by host",
+                forward.port
+            ),
             Some(error) => println!(
-                "stopped forwarding {local_addr} -> {remote}: {}",
+                "stopped forwarding {local_addr} -> {}: {}",
+                forward.port,
                 describe(&**error)
             ),
         },
         ClientEvent::StreamOpened {
             stream,
             peer,
-            remote,
-        } => println!("stream {}: {peer} -> {remote} opened", stream.index()),
+            forward,
+        } => println!(
+            "stream {}: {peer} -> {} opened",
+            stream.index(),
+            forward.port
+        ),
         ClientEvent::StreamClosed { stream, result, .. } => match result {
             Ok(traffic) => println!(
                 "stream {}: closed, {}",
@@ -265,8 +280,8 @@ async fn run(computer: &Computer, command: Command) -> Result<()> {
                 print_host_event(event);
                 true
             }));
-            for port in &host.host_info().ports {
-                println!("exposing {port}");
+            for forward in host.forwards() {
+                println!("exposing {}", forward.port);
             }
             match host.allowed() {
                 Some(allowed) => {
