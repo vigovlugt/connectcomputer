@@ -78,6 +78,7 @@ pub(crate) struct StreamHeader {
     pub forward: ForwardId,
 }
 
+pub(crate) const CLOSE_DISCONNECTED: VarInt = VarInt::from_u32(0);
 pub(crate) const CLOSE_NOT_ALLOWED: VarInt = VarInt::from_u32(1);
 pub(crate) const CLOSE_PROTOCOL_ERROR: VarInt = VarInt::from_u32(2);
 
