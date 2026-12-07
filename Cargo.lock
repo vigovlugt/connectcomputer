@@ -1170,7 +1170,7 @@ dependencies = [
 
 [[package]]
 name = "connect-computer-cli"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "clap",
  "connect-computer-core",
@@ -1179,7 +1179,7 @@ dependencies = [
 
 [[package]]
 name = "connect-computer-core"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "dirs 7.0.0",
  "futures-util",
@@ -1193,7 +1193,7 @@ dependencies = [
 
 [[package]]
 name = "connect-computer-gui"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "clap",
  "connect-computer-core",
