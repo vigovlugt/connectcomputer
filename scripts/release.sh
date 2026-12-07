@@ -3,14 +3,21 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-bump=${1:-}
-case "$bump" in
-  major | minor | patch) ;;
-  *)
-    echo "usage: $0 major|minor|patch" >&2
-    exit 1
-    ;;
-esac
+usage() {
+  echo "usage: $0 major|minor|patch [-y]" >&2
+  exit 1
+}
+
+bump=""
+yes=false
+for arg in "$@"; do
+  case "$arg" in
+    major | minor | patch) bump=$arg ;;
+    -y | --yes) yes=true ;;
+    *) usage ;;
+  esac
+done
+[ -n "$bump" ] || usage
 
 if [ -n "$(git status --porcelain)" ]; then
   echo "working tree is not clean" >&2
@@ -58,10 +65,16 @@ if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then
   exit 1
 fi
 
-read -r -p "Release $current -> $next? [y/N] " answer
-if [ "$answer" != "y" ]; then
-  echo "aborted" >&2
-  exit 1
+if [ "$yes" = false ]; then
+  if [ ! -t 0 ]; then
+    echo "no terminal to confirm on; pass -y to release $current -> $next" >&2
+    exit 1
+  fi
+  read -r -p "Release $current -> $next? [y/N] " answer
+  if [ "$answer" != "y" ]; then
+    echo "aborted" >&2
+    exit 1
+  fi
 fi
 
 sed -i "s/^version = \"$current\"$/version = \"$next\"/" Cargo.toml
