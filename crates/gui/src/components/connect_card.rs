@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use connect_computer_core::EndpointId;
+use connectcomputer_core::EndpointId;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Sizable,

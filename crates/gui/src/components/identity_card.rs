@@ -1,4 +1,4 @@
-use connect_computer_core::EndpointId;
+use connectcomputer_core::EndpointId;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, button::Button, h_flex};
 use gpui_kit::*;

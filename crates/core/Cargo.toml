@@ -1,5 +1,5 @@
 [package]
-name = "connect-computer-core"
+name = "connectcomputer-core"
 version.workspace = true
 edition.workspace = true
 

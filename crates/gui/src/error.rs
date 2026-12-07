@@ -1,6 +1,6 @@
 use std::error::Error as StdError;
 
-use connect_computer_core::Error;
+use connectcomputer_core::Error;
 
 pub fn describe(error: &dyn StdError) -> String {
     let mut description = error.to_string();

@@ -5,7 +5,7 @@ use std::{
 };
 
 use clap::{ArgGroup, Parser, Subcommand};
-use connect_computer_core::{
+use connectcomputer_core::{
     Client, ClientEvent, Computer, EndpointId, Host, HostEvent, HostInfo, Port, PortMapping,
     Protocol, Result, secret_key,
 };

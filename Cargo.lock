@@ -1169,16 +1169,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "connect-computer-cli"
+name = "connectcomputer-cli"
 version = "0.0.1"
 dependencies = [
  "clap",
- "connect-computer-core",
+ "connectcomputer-core",
  "tokio",
 ]
 
 [[package]]
-name = "connect-computer-core"
+name = "connectcomputer-core"
 version = "0.0.1"
 dependencies = [
  "dirs 7.0.0",
@@ -1192,11 +1192,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "connect-computer-gui"
+name = "connectcomputer-gui"
 version = "0.0.1"
 dependencies = [
  "clap",
- "connect-computer-core",
+ "connectcomputer-core",
  "gpui-kit",
  "serde",
  "serde_json",

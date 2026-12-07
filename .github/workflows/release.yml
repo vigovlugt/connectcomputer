@@ -69,14 +69,14 @@ jobs:
         run: >
           cargo build --release --locked
           --target ${{ matrix.target }}
-          -p connect-computer-cli
-          -p connect-computer-gui
+          -p connectcomputer-cli
+          -p connectcomputer-gui
 
       - name: Collect binaries
         shell: bash
         run: |
           mkdir dist
-          for bin in connect-computer-cli connect-computer-gui; do
+          for bin in connectcomputer-cli connectcomputer-gui; do
             cp "target/${{ matrix.target }}/release/${bin}${{ matrix.ext }}" "dist/${bin}-${{ matrix.platform }}${{ matrix.ext }}"
           done
 

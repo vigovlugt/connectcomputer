@@ -1,11 +1,11 @@
 [package]
-name = "connect-computer-gui"
+name = "connectcomputer-gui"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
-connect-computer-core = { path = "../core" }
+connectcomputer-core = { path = "../core" }
 gpui-kit = "0.12.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-cd "$(dirname "$0")/.." && cargo build -q -p connect-computer-cli || exit 1
+cd "$(dirname "$0")/.." && cargo build -q -p connectcomputer-cli || exit 1
 DIR=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$DIR"' EXIT
-CLI=target/debug/connect-computer-cli
+CLI=target/debug/connectcomputer-cli
 wait_for() { for _ in {1..300}; do grep -qs "$1" "$2" && return; sleep 0.1; done; }
 
 echo hello >"$DIR/index.html"

@@ -10,9 +10,9 @@ use crate::{Error, Result, data_dir};
 const FILE_NAME: &str = "endpoint-key";
 
 /// Default location of the secret key, based on the user data directory:
-/// - Linux: `$XDG_DATA_HOME/connect-computer/endpoint-key` or `~/.local/share/connect-computer/endpoint-key`
-/// - macOS: `~/Library/Application Support/connect-computer/endpoint-key`
-/// - Windows: `%APPDATA%\connect-computer\endpoint-key` (e.g. `C:\Users\<user>\AppData\Roaming\connect-computer\endpoint-key`)
+/// - Linux: `$XDG_DATA_HOME/connectcomputer/endpoint-key` or `~/.local/share/connectcomputer/endpoint-key`
+/// - macOS: `~/Library/Application Support/connectcomputer/endpoint-key`
+/// - Windows: `%APPDATA%\connectcomputer\endpoint-key` (e.g. `C:\Users\<user>\AppData\Roaming\connectcomputer\endpoint-key`)
 pub fn default_path() -> Result<PathBuf> {
     Ok(data_dir()?.join(FILE_NAME))
 }

@@ -1,4 +1,4 @@
-use connect_computer_core::{
+use connectcomputer_core::{
     Client, ClientEvent, ClientHandle, Computer, EndpointId, Error, Forward, ForwardId,
     PortMapping, Protocol,
 };

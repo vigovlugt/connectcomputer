@@ -1,6 +1,6 @@
 use std::{collections::HashSet, str::FromStr};
 
-use connect_computer_core::{
+use connectcomputer_core::{
     Computer, EndpointId, ForwardId, Host, HostEvent, HostHandle, Port, Protocol,
 };
 use gpui_kit::assets::IconName;

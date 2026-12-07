@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-pub const ALPN: &[u8] = b"connect-computer/2";
+pub const ALPN: &[u8] = b"connectcomputer/2";
 
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const EVENT_CAPACITY: usize = 1024;

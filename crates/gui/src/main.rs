@@ -12,7 +12,7 @@ use clap::Parser;
 use components::{
     ConnectCard, ConnectCardEvent, HostCard, Identity, IdentityCard, MAX_WIDTH, Navbar,
 };
-use connect_computer_core::{Computer, EndpointId};
+use connectcomputer_core::{Computer, EndpointId};
 use error::describe;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::*;

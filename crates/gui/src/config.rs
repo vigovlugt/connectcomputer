@@ -4,7 +4,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use connect_computer_core::{EndpointId, Port, PortMapping, data_dir};
+use connectcomputer_core::{EndpointId, Port, PortMapping, data_dir};
 use gpui_kit::{App, BorrowAppContext, Global};
 use serde::{Deserialize, Serialize};
 
