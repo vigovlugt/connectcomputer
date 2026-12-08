@@ -20,11 +20,12 @@ use crate::components::{
     Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Identity, IdentityCard,
     widgets::{
         copyable, copyable_id, empty_state, error_text, header_button, icon_tile, list_row,
-        page_header, status_label,
+        page_header, service_tile, status_label,
     },
 };
 use crate::config::{self, Config};
 use crate::error::friendly;
+use crate::services;
 
 pub enum ConnectPageEvent {
     Closed,
@@ -528,6 +529,9 @@ impl ConnectPage {
         };
 
         let mut details = Vec::new();
+        if let Some(name) = services::find(remote).map(|service| service.name) {
+            details.push(name.to_string());
+        }
         if local != remote {
             details.push(format!("Host port {remote}"));
         }
@@ -562,7 +566,7 @@ impl ConnectPage {
             .gap_1p5()
             .child(
                 list_row(cx)
-                    .child(icon_tile(IconName::Network, cx))
+                    .child(service_tile(remote, cx))
                     .child(
                         v_flex()
                             .flex_1()
@@ -614,7 +618,7 @@ impl ConnectPage {
             .gap_1p5()
             .child(
                 list_row(cx)
-                    .child(icon_tile(IconName::Network, cx))
+                    .child(service_tile(remote, cx))
                     .child(
                         h_flex()
                             .flex_1()

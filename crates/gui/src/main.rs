@@ -5,9 +5,10 @@ mod config;
 mod error;
 mod fonts;
 mod pages;
+mod services;
 mod theme;
 
-use std::path::PathBuf;
+use std::{borrow::Cow, path::PathBuf};
 
 use clap::Parser;
 
@@ -16,6 +17,7 @@ use components::{
 };
 use connectcomputer_core::{Computer, EndpointId};
 use error::describe;
+use gpui_kit::assets::AllAssets;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::*;
 use pages::{ConnectPage, ConnectPageEvent, HostPage, HostPageEvent};
@@ -192,25 +194,38 @@ impl Render for ConnectComputer {
     }
 }
 
+struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        match services::image(path) {
+            Some(bytes) => Ok(Some(Cow::Borrowed(bytes))),
+            None => AllAssets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        AllAssets.list(path)
+    }
+}
+
 fn main() {
     let args = Args::parse();
-    gpui_kit::application()
-        .with_assets(gpui_kit::assets::AllAssets)
-        .run(|cx| {
-            gpui_kit::init(cx);
-            theme::init(cx);
-            config::init(cx);
-            fonts::init(cx);
-            let width = MAX_WIDTH + PADDING * 2.;
-            let bounds = Bounds::centered(None, size(px(width), px(width * 4. / 3.)), cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| cx.new(|cx| ConnectComputer::new(args.endpoint_key_file, window, cx)),
-            )
-            .expect("failed to open window");
-        });
+    gpui_kit::application().with_assets(Assets).run(|cx| {
+        gpui_kit::init(cx);
+        theme::init(cx);
+        config::init(cx);
+        fonts::init(cx);
+        let width = MAX_WIDTH + PADDING * 2.;
+        let bounds = Bounds::centered(None, size(px(width), px(width * 4. / 3.)), cx);
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| cx.new(|cx| ConnectComputer::new(args.endpoint_key_file, window, cx)),
+        )
+        .expect("failed to open window");
+    });
 }

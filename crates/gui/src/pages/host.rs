@@ -4,10 +4,12 @@ use connectcomputer_core::{
     Computer, EndpointId, ForwardId, Host, HostEvent, HostHandle, Port, Protocol,
 };
 use gpui_kit::assets::IconName;
+use gpui_kit::base::{Align, ElementExt, POPUP_PRIORITY, Placement, Positioner};
 use gpui_kit::component::{
-    ActiveTheme, Sizable, WindowExt,
+    ActiveTheme, Sizable, ThemeStyled, WindowExt,
     button::{Button, ButtonVariants},
-    input::{InputEvent, InputState},
+    h_flex,
+    input::{Escape, InputEvent, InputState, MoveDown, MoveUp},
     notification::Notification,
     switch::Switch,
     tag::Tag,
@@ -20,11 +22,12 @@ use tokio::{runtime::Handle, sync::broadcast::error::RecvError, task::JoinHandle
 use crate::components::{
     Card, CardContent, CardDescription, CardHeader, CardTitle, Identity, IdentityCard,
     widgets::{
-        copyable_id, empty_state, header_button, icon_tile, input_row, list_row, page_header,
-        status_label,
+        copyable_id, empty_state, header_button, icon_tile, input_row, input_row_with, list_row,
+        page_header, service_icon, service_tile, status_label, text_input,
     },
 };
 use crate::config::{self, Config, HostConfig};
+use crate::services::{self, Service};
 
 pub enum HostPageEvent {
     Stopped,
@@ -61,6 +64,10 @@ pub struct HostPage {
     allow_input: Entity<InputState>,
     port_error: Option<SharedString>,
     allow_error: Option<SharedString>,
+    menu_open: bool,
+    highlighted: Option<usize>,
+    port_input_bounds: Bounds<Pixels>,
+    menu_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -73,7 +80,7 @@ impl HostPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let port_input = cx.new(|cx| InputState::new(window, cx).placeholder("Port, e.g. 8080"));
+        let port_input = cx.new(|cx| InputState::new(window, cx).placeholder("Port or service"));
         let allow_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Paste a computer ID"));
         let subscriptions = vec![
@@ -81,9 +88,9 @@ impl HostPage {
                 &port_input,
                 window,
                 |this, _, event, window, cx| match event {
-                    InputEvent::PressEnter { .. } => this.add_port(window, cx),
-                    InputEvent::Change => cx.notify(),
-                    _ => {}
+                    InputEvent::PressEnter { .. } => this.confirm_port(window, cx),
+                    InputEvent::Change | InputEvent::Focus => this.open_menu(cx),
+                    InputEvent::Blur => this.close_menu(cx),
                 },
             ),
             cx.subscribe_in(
@@ -120,6 +127,10 @@ impl HostPage {
             allow_input,
             port_error: None,
             allow_error: None,
+            menu_open: false,
+            highlighted: None,
+            port_input_bounds: Bounds::default(),
+            menu_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
         page.start(window, cx);
@@ -212,16 +223,94 @@ impl HostPage {
         window.push_notification(notification, cx);
     }
 
+    fn suggestions(&self, cx: &App) -> Vec<&'static Service> {
+        let value = self.port_input.read(cx).value();
+        services::search(&value)
+            .into_iter()
+            .filter(|service| {
+                !self
+                    .ports
+                    .iter()
+                    .any(|shared| shared.port.number == service.port)
+            })
+            .collect()
+    }
+
+    fn open_menu(&mut self, cx: &mut Context<Self>) {
+        let value = self.port_input.read(cx).value();
+        let value = value.trim();
+        let searching = !value.is_empty() && value.parse::<u16>().is_err();
+        self.menu_open = true;
+        self.highlighted = (searching && !self.suggestions(cx).is_empty()).then_some(0);
+        self.menu_scroll.scroll_to_item(0);
+        cx.notify();
+    }
+
+    fn close_menu(&mut self, cx: &mut Context<Self>) {
+        self.menu_open = false;
+        self.highlighted = None;
+        cx.notify();
+    }
+
+    fn move_highlight(&mut self, down: bool, cx: &mut Context<Self>) {
+        let count = self.suggestions(cx).len();
+        if count == 0 {
+            return;
+        }
+        self.menu_open = true;
+        let index = match (self.highlighted, down) {
+            (None, true) => 0,
+            (None, false) => count - 1,
+            (Some(index), true) => (index + 1) % count,
+            (Some(index), false) => (index + count - 1) % count,
+        };
+        self.highlighted = Some(index);
+        self.menu_scroll.scroll_to_item(index);
+        cx.notify();
+    }
+
+    fn confirm_port(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let highlighted = self
+            .highlighted
+            .filter(|_| self.menu_open)
+            .and_then(|index| self.suggestions(cx).get(index).map(|service| service.port));
+        match highlighted {
+            Some(number) => self.add_port_number(number, window, cx),
+            None => self.add_port(window, cx),
+        }
+    }
+
     fn add_port(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let value = self.port_input.read(cx).value();
-        let number = match value.trim().parse::<u16>() {
+        let value = value.trim();
+        if value.is_empty() {
+            return;
+        }
+        let number = match value.parse::<u16>() {
             Ok(number) if number > 0 => number,
-            _ => {
+            Ok(_) => {
                 self.port_error = Some("Enter a port between 1 and 65535".into());
                 cx.notify();
                 return;
             }
+            Err(_) => match self.suggestions(cx).first() {
+                Some(service) => service.port,
+                None if value.chars().all(|c| c.is_ascii_digit()) => {
+                    self.port_error = Some("Enter a port between 1 and 65535".into());
+                    cx.notify();
+                    return;
+                }
+                None => {
+                    self.port_error = Some(format!("No known service matches \"{value}\"").into());
+                    cx.notify();
+                    return;
+                }
+            },
         };
+        self.add_port_number(number, window, cx);
+    }
+
+    fn add_port_number(&mut self, number: u16, window: &mut Window, cx: &mut Context<Self>) {
         let port = Port {
             number,
             protocol: Protocol::Tcp,
@@ -235,6 +324,8 @@ impl HostPage {
         self.port_error = None;
         self.port_input
             .update(cx, |input, cx| input.set_value("", window, cx));
+        self.menu_open = false;
+        self.highlighted = None;
         self.ports.push(SharedPort {
             port,
             forward: None,
@@ -369,12 +460,28 @@ impl HostPage {
                 None => ("Opening", theme.warning),
             };
             list_row(cx)
-                .child(icon_tile(IconName::Network, cx))
+                .child(service_tile(port.number, cx))
                 .child(
-                    div()
+                    h_flex()
                         .flex_1()
-                        .font_family(theme.mono_font_family.clone())
-                        .child(port.number.to_string()),
+                        .min_w_0()
+                        .gap_2()
+                        .child(
+                            div()
+                                .font_family(theme.mono_font_family.clone())
+                                .child(port.number.to_string()),
+                        )
+                        .when_some(
+                            services::find(port.number).map(|service| service.name),
+                            |this, name| {
+                                this.child(
+                                    div()
+                                        .truncate()
+                                        .text_color(theme.muted_foreground)
+                                        .child(name),
+                                )
+                            },
+                        ),
                 )
                 .child(Tag::secondary().small().rounded_full().child("TCP"))
                 .child(status_label(state, color).w(px(64.)))
@@ -389,6 +496,8 @@ impl HostPage {
                 .into_any_element()
         });
         let rows: Vec<AnyElement> = rows.collect();
+        let field = text_input(&self.port_input, cx);
+        let field = self.render_port_field(field, cx);
 
         Card::new()
             .w_full()
@@ -403,8 +512,9 @@ impl HostPage {
                 CardContent::new().child(
                     v_flex()
                         .gap_3()
-                        .child(input_row(
+                        .child(input_row_with(
                             &self.port_input,
+                            field,
                             "add-port",
                             self.port_error.clone(),
                             cx.listener(|this, _, window, cx| this.add_port(window, cx)),
@@ -416,6 +526,117 @@ impl HostPage {
                             v_flex().gap_1p5().children(rows).into_any_element()
                         }),
                 ),
+            )
+    }
+
+    fn render_port_field(&self, field: impl IntoElement, cx: &mut Context<Self>) -> AnyElement {
+        let page = cx.entity().downgrade();
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .relative()
+            .on_prepaint(move |bounds, _, cx| {
+                let _ = page.update(cx, |page, _| page.port_input_bounds = bounds);
+            })
+            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                this.move_highlight(true, cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                this.move_highlight(false, cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+                if this.menu_open {
+                    this.close_menu(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(field)
+            .when(self.menu_open, |this| {
+                this.child(deferred(self.render_menu(cx)).with_priority(POPUP_PRIORITY))
+            })
+            .into_any_element()
+    }
+
+    fn render_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let suggestions = self.suggestions(cx);
+        let rows: Vec<AnyElement> = suggestions
+            .iter()
+            .enumerate()
+            .map(|(index, service)| {
+                let number = service.port;
+                h_flex()
+                    .id(SharedString::from(format!("suggest-port-{number}")))
+                    .gap_3()
+                    .px_2()
+                    .py_1p5()
+                    .rounded_md()
+                    .text_sm()
+                    .cursor_pointer()
+                    .when(self.highlighted == Some(index), |this| {
+                        this.bg(theme.accent).text_color(theme.accent_foreground)
+                    })
+                    .hover(|style| style.bg(theme.accent))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .justify_center()
+                            .w(px(18.))
+                            .child(service_icon(service.icon)),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(service.name))
+                    .child(
+                        div()
+                            .font_family(theme.mono_font_family.clone())
+                            .text_color(theme.muted_foreground)
+                            .child(number.to_string()),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.add_port_number(number, window, cx);
+                        }),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+
+        let bounds = self.port_input_bounds;
+        let content = if rows.is_empty() {
+            div()
+                .px_2()
+                .py_1p5()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child("Press Enter to add this port")
+                .into_any_element()
+        } else {
+            v_flex()
+                .id("port-suggestions")
+                .max_h(px(160.))
+                .overflow_y_scroll()
+                .track_scroll(&self.menu_scroll)
+                .children(rows)
+                .into_any_element()
+        };
+
+        Positioner::side(bounds)
+            .placement(Placement::Bottom)
+            .align(Align::Start)
+            .offset(px(6.))
+            .margin(px(8.))
+            .child(
+                v_flex()
+                    .occlude()
+                    .w(bounds.size.width)
+                    .p_1()
+                    .popover_style(cx)
+                    .child(content)
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx))),
             )
     }
 

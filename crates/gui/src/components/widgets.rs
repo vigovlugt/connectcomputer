@@ -11,6 +11,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::services::{self, ServiceIcon};
+
 pub fn page_header(title: impl Into<SharedString>, action: impl IntoElement) -> Div {
     h_flex()
         .items_center()
@@ -53,6 +55,24 @@ pub fn status_label(label: impl Into<SharedString>, color: Hsla) -> Div {
 }
 
 pub fn icon_tile(icon: IconName, cx: &App) -> Div {
+    tile(cx).child(Icon::new(icon).xsmall())
+}
+
+pub fn service_tile(port: u16, cx: &App) -> Div {
+    match services::find(port) {
+        Some(service) => tile(cx).child(service_icon(service.icon)),
+        None => icon_tile(IconName::Network, cx),
+    }
+}
+
+pub fn service_icon(icon: ServiceIcon) -> AnyElement {
+    match icon {
+        ServiceIcon::Image(path, _) => img(path).flex_none().size(px(18.)).into_any_element(),
+        ServiceIcon::Symbol(name) => Icon::new(name).xsmall().into_any_element(),
+    }
+}
+
+fn tile(cx: &App) -> Div {
     div()
         .flex()
         .flex_none()
@@ -61,7 +81,6 @@ pub fn icon_tile(icon: IconName, cx: &App) -> Div {
         .size_7()
         .rounded_md()
         .bg(cx.theme().secondary)
-        .child(Icon::new(icon).xsmall())
 }
 
 pub fn copyable(
@@ -151,32 +170,42 @@ pub fn input_row(
     on_add: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Div {
+    input_row_with(input, text_input(input, cx), id, error, on_add, cx)
+}
+
+pub fn text_input(input: &Entity<InputState>, cx: &App) -> Input {
     let theme = cx.theme();
+    Input::new(input)
+        .flex_1()
+        .h_9()
+        .text_sm()
+        .font_family(theme.mono_font_family.clone())
+        .bg(theme.background)
+}
+
+pub fn input_row_with(
+    input: &Entity<InputState>,
+    field: impl IntoElement,
+    id: &'static str,
+    error: Option<SharedString>,
+    on_add: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
     let empty = input.read(cx).value().trim().is_empty();
     v_flex()
         .gap_1p5()
         .child(
-            h_flex()
-                .gap_2()
-                .child(
-                    Input::new(input)
-                        .flex_1()
-                        .h_9()
-                        .text_sm()
-                        .font_family(theme.mono_font_family.clone())
-                        .bg(theme.background),
-                )
-                .child(
-                    Button::new(id)
-                        .outline()
-                        .h_9()
-                        .px_3()
-                        .text_sm()
-                        .icon(IconName::Plus)
-                        .label("Add")
-                        .disabled(empty)
-                        .on_click(on_add),
-                ),
+            h_flex().gap_2().child(field).child(
+                Button::new(id)
+                    .outline()
+                    .h_9()
+                    .px_3()
+                    .text_sm()
+                    .icon(IconName::Plus)
+                    .label("Add")
+                    .disabled(empty)
+                    .on_click(on_add),
+            ),
         )
         .when_some(error, |this, error| this.child(error_text(error, cx)))
 }
