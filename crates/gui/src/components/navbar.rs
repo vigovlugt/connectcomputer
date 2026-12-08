@@ -1,7 +1,7 @@
 use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::*;
 
-use super::MAX_WIDTH;
+use super::{MAX_WIDTH, PADDING};
 
 #[derive(IntoElement)]
 pub struct Navbar;
@@ -19,7 +19,7 @@ impl RenderOnce for Navbar {
         h_flex()
             .w_full()
             .justify_center()
-            .px_5()
+            .px(px(PADDING))
             .py_4()
             .border_b_1()
             .border_color(theme.border)

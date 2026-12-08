@@ -12,3 +12,4 @@ pub use identity_card::{Identity, IdentityCard};
 pub use navbar::Navbar;
 
 pub const MAX_WIDTH: f32 = 480.;
+pub const PADDING: f32 = 20.;

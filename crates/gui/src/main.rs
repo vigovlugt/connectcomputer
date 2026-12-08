@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use clap::Parser;
 
 use components::{
-    ConnectCard, ConnectCardEvent, HostCard, Identity, IdentityCard, MAX_WIDTH, Navbar,
+    ConnectCard, ConnectCardEvent, HostCard, Identity, IdentityCard, MAX_WIDTH, Navbar, PADDING,
 };
 use connectcomputer_core::{Computer, EndpointId};
 use error::describe;
@@ -175,7 +175,7 @@ impl Render for ConnectComputer {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(h_flex().w_full().justify_center().p_5().child(
+                    .child(h_flex().w_full().justify_center().p(px(PADDING)).child(
                         div().w_full().max_w(px(MAX_WIDTH)).child(match &self.page {
                             Page::Host => match &self.host_page {
                                 Some(host_page) => host_page.clone().into_any_element(),
@@ -201,7 +201,8 @@ fn main() {
             theme::init(cx);
             config::init(cx);
             fonts::init(cx);
-            let bounds = Bounds::centered(None, size(px(720.), px(520.)), cx);
+            let width = MAX_WIDTH + PADDING * 2.;
+            let bounds = Bounds::centered(None, size(px(width), px(width * 4. / 3.)), cx);
             gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
