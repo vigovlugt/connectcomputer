@@ -14,16 +14,11 @@ connectcomputer is a program to share services on your computer with other peopl
 
 **Install**
 
-Windows: go to https://github.com/vigovlugt/connectcomputer/releases/tag/latest and download connectcomputer-setup-x86_64-windows.exe
+Windows: [Download the installer](https://github.com/vigovlugt/connectcomputer/releases/latest/download/connectcomputer-setup-x86_64-windows.exe)
 
 _You may get a "Windows protected your PC" warning, but you can safely ignore it (check https://virustotal.com) by clicking "More info" and then "Run anyway"._
 
-Linux: go to https://github.com/vigovlugt/connectcomputer/releases/tag/latest and download connectcomputer-gui-x86_64-linux or connectcomputer-cli-x86_64-linux
-To use the CLI as `connectcomputer`, rename it and make it executable:
-```sh
-mv connectcomputer-cli-x86_64-linux ~/.local/bin/connectcomputer
-chmod +x ~/.local/bin/connectcomputer
-```
+Linux: [GUI download](https://github.com/vigovlugt/connectcomputer/releases/latest/download/connectcomputer-gui-x86_64-linux) [CLI download](https://github.com/vigovlugt/connectcomputer/releases/latest/download/connectcomputer-cli-x86_64-linux)
 
 **CLI usage**
 - connectcomputer whoami: print your computer ID that others can connect to you by
