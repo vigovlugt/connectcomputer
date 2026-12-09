@@ -30,7 +30,7 @@ Name: "addtopath"; Description: "Add the command line tool to PATH"; GroupDescri
 
 [Files]
 Source: "{#ReleaseDir}\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#ReleaseDir}\connectcomputer-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ReleaseDir}\connectcomputer.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"

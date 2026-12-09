@@ -3,6 +3,10 @@ name = "connectcomputer-cli"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "connectcomputer"
+path = "src/main.rs"
+
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
 connectcomputer-core = { path = "../core" }

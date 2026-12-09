@@ -12,7 +12,7 @@ use connectcomputer_core::{
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 #[derive(Parser)]
-#[command(version, about)]
+#[command(name = "connectcomputer", version, about)]
 struct Cli {
     #[arg(
         long,

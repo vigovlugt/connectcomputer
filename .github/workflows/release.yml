@@ -76,8 +76,10 @@ jobs:
         shell: bash
         run: |
           mkdir dist
-          for bin in connectcomputer-cli connectcomputer-gui; do
-            cp "target/${{ matrix.target }}/release/${bin}${{ matrix.ext }}" "dist/${bin}-${{ matrix.platform }}${{ matrix.ext }}"
+          for pair in connectcomputer:connectcomputer-cli connectcomputer-gui:connectcomputer-gui; do
+            bin=${pair%%:*}
+            asset=${pair#*:}
+            cp "target/${{ matrix.target }}/release/${bin}${{ matrix.ext }}" "dist/${asset}-${{ matrix.platform }}${{ matrix.ext }}"
           done
 
       - name: Build installer
