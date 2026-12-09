@@ -48,12 +48,6 @@ const SERVICES: &[Service] = &[
         icon: ServiceIcon::Symbol(IconName::FolderOpen),
     },
     Service {
-        name: "Web app",
-        port: 3000,
-        aliases: &["node", "next.js", "react", "express", "rails", "grafana"],
-        icon: image!("nodejs.png"),
-    },
-    Service {
         name: "MySQL",
         port: 3306,
         aliases: &["mariadb", "database", "sql"],
@@ -106,18 +100,6 @@ const SERVICES: &[Service] = &[
         port: 7777,
         aliases: &["game"],
         icon: image!("terraria.png"),
-    },
-    Service {
-        name: "Python server",
-        port: 8000,
-        aliases: &["http.server", "django", "fastapi", "uvicorn"],
-        icon: image!("python.png"),
-    },
-    Service {
-        name: "HTTP alternate",
-        port: 8080,
-        aliases: &["web", "proxy", "jenkins", "tomcat"],
-        icon: ServiceIcon::Symbol(IconName::Globe),
     },
     Service {
         name: "Jellyfin",
@@ -253,7 +235,7 @@ mod tests {
 
     #[test]
     fn ranks_name_before_alias() {
-        assert_eq!(ports("python")[0], 8000);
+        assert_eq!(ports("t")[0], 7777);
     }
 
     #[test]

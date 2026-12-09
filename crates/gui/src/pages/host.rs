@@ -236,12 +236,21 @@ impl HostPage {
             .collect()
     }
 
+    fn searching(&self, cx: &App) -> bool {
+        self.port_input
+            .read(cx)
+            .value()
+            .chars()
+            .any(char::is_alphabetic)
+    }
+
     fn open_menu(&mut self, cx: &mut Context<Self>) {
-        let value = self.port_input.read(cx).value();
-        let value = value.trim();
-        let searching = !value.is_empty() && value.parse::<u16>().is_err();
+        if !self.searching(cx) {
+            self.close_menu(cx);
+            return;
+        }
         self.menu_open = true;
-        self.highlighted = (searching && !self.suggestions(cx).is_empty()).then_some(0);
+        self.highlighted = (!self.suggestions(cx).is_empty()).then_some(0);
         self.menu_scroll.scroll_to_item(0);
         cx.notify();
     }
@@ -254,7 +263,7 @@ impl HostPage {
 
     fn move_highlight(&mut self, down: bool, cx: &mut Context<Self>) {
         let count = self.suggestions(cx).len();
-        if count == 0 {
+        if count == 0 || !self.searching(cx) {
             return;
         }
         self.menu_open = true;
@@ -612,7 +621,7 @@ impl HostPage {
                 .py_1p5()
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child("Press Enter to add this port")
+                .child("No matching services")
                 .into_any_element()
         } else {
             v_flex()
