@@ -7,12 +7,14 @@ use iroh::{Endpoint, EndpointId, endpoint::Incoming};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 use super::session::{self, SessionCommand, SessionEvent, SessionHandle};
-use crate::{Computer, Error, Forward, ForwardId, Port, Result, shared::constants::EVENT_CAPACITY};
+use crate::{
+    Computer, Error, Forward, ForwardId, Peer, Port, Result, shared::constants::EVENT_CAPACITY,
+};
 
 #[derive(Debug, Clone)]
 pub enum HostEvent {
-    ClientConnected { client_id: EndpointId },
-    ClientDisconnected { client_id: EndpointId },
+    ClientConnected { client: Peer },
+    ClientDisconnected { client: Peer },
     ClientRejected { client_id: EndpointId },
     HandshakeFailed { error: Arc<Error> },
 }
@@ -67,6 +69,7 @@ impl HostHandle {
 
 pub struct Host {
     endpoint: Endpoint,
+    name: String,
     forwards: BTreeMap<ForwardId, Forward>,
     allowed: Allowed,
     sessions: HashMap<u64, SessionHandle>,
@@ -85,6 +88,7 @@ impl Host {
         let (commands_tx, commands) = mpsc::unbounded_channel();
         let mut host = Self {
             endpoint: computer.endpoint().clone(),
+            name: computer.name().to_string(),
             forwards: BTreeMap::new(),
             allowed,
             sessions: HashMap::new(),
@@ -170,12 +174,14 @@ impl Host {
             id,
             SessionHandle {
                 client_id: None,
+                client: None,
                 commands,
             },
         );
         tokio::spawn(session::serve(
             incoming,
             id,
+            self.name.clone(),
             self.session_events_tx.clone(),
             commands_rx,
         ));
@@ -204,34 +210,33 @@ impl Host {
                 if allowed {
                     session.client_id = Some(client_id);
                     let _ = session.commands.send(SessionCommand::Accept { forwards });
-                    let _ = self.events.send(HostEvent::ClientConnected { client_id });
                 } else {
                     let _ = session.commands.send(SessionCommand::NotAllowed);
                     self.sessions.remove(&id);
                     let _ = self.events.send(HostEvent::ClientRejected { client_id });
                 }
             }
-            SessionEvent::HandshakeFailed(error) => {
-                let Some(session) = self.sessions.remove(&id) else {
+            SessionEvent::Hello { client } => {
+                let Some(session) = self.sessions.get_mut(&id) else {
                     return;
                 };
-                let event = match session.client_id {
-                    Some(client_id) => HostEvent::ClientDisconnected { client_id },
-                    None => HostEvent::HandshakeFailed {
+                session.client = Some(client.clone());
+                let _ = self.events.send(HostEvent::ClientConnected { client });
+            }
+            SessionEvent::HandshakeFailed(error) => {
+                if self.sessions.remove(&id).is_some() {
+                    let _ = self.events.send(HostEvent::HandshakeFailed {
                         error: Arc::new(error),
-                    },
-                };
-                let _ = self.events.send(event);
+                    });
+                }
             }
             SessionEvent::Disconnected => {
                 if let Some(SessionHandle {
-                    client_id: Some(client_id),
+                    client: Some(client),
                     ..
                 }) = self.sessions.remove(&id)
                 {
-                    let _ = self
-                        .events
-                        .send(HostEvent::ClientDisconnected { client_id });
+                    let _ = self.events.send(HostEvent::ClientDisconnected { client });
                 }
             }
         }

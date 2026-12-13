@@ -8,14 +8,16 @@ use tokio::{sync::mpsc, time::timeout};
 
 use super::stream::{self, StreamEvent, StreamHandle};
 use crate::{
-    Error, Forward, ForwardId, HostInfo, Port, Protocol, Result,
+    Error, Forward, ForwardId, HostInfo, Peer, Port, Protocol, Result,
     shared::{
         constants::HANDSHAKE_TIMEOUT,
         protocol::{
             CLOSE_DISCONNECTED, CLOSE_NOT_ALLOWED, CLOSE_PROTOCOL_ERROR, ClientHello,
             ClientMessage, HostHello, HostMessage,
         },
-        utils::{MessageReader, message_reader, next_message, read_message, write_message},
+        utils::{
+            MessageReader, message_reader, next_message, read_message, sanitize_name, write_message,
+        },
     },
 };
 
@@ -29,12 +31,14 @@ pub(super) enum SessionCommand {
 
 pub(super) struct SessionHandle {
     pub(super) client_id: Option<EndpointId>,
+    pub(super) client: Option<Peer>,
     pub(super) commands: mpsc::UnboundedSender<SessionCommand>,
 }
 
 #[derive(Debug)]
 pub(super) enum SessionEvent {
     Identified { client_id: EndpointId },
+    Hello { client: Peer },
     HandshakeFailed(Error),
     Disconnected,
 }
@@ -42,12 +46,13 @@ pub(super) enum SessionEvent {
 pub(super) async fn serve(
     incoming: Incoming,
     id: u64,
+    name: String,
     events: mpsc::UnboundedSender<(u64, SessionEvent)>,
     commands: mpsc::UnboundedReceiver<SessionCommand>,
 ) {
     let session = timeout(
         HANDSHAKE_TIMEOUT,
-        handshake(incoming, id, &events, commands),
+        handshake(incoming, id, name, &events, commands),
     )
     .await
     .unwrap_or(Err(Error::HandshakeTimeout));
@@ -66,6 +71,7 @@ pub(super) async fn serve(
 async fn handshake(
     incoming: Incoming,
     id: u64,
+    name: String,
     events: &mpsc::UnboundedSender<(u64, SessionEvent)>,
     mut commands: mpsc::UnboundedReceiver<SessionCommand>,
 ) -> Result<HostSession> {
@@ -78,13 +84,18 @@ async fn handshake(
     };
 
     let (mut control_send, mut control_recv) = connection.accept_bi().await?;
-    let ClientHello {} = read_message(&mut control_recv).await?;
+    let ClientHello { name: client_name } = read_message(&mut control_recv).await?;
     let forward_ports = forwards
         .iter()
         .map(|forward| (forward.id, forward.port))
         .collect();
     let host_info = HostInfo { forwards };
-    write_message(&mut control_send, &HostHello { host_info }).await?;
+    write_message(&mut control_send, &HostHello { name, host_info }).await?;
+    let client = Peer {
+        id: client_id,
+        name: sanitize_name(&client_name, client_id),
+    };
+    let _ = events.send((id, SessionEvent::Hello { client }));
 
     let (stream_events_tx, stream_events) = mpsc::unbounded_channel();
     Ok(HostSession {

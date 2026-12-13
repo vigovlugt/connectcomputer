@@ -1,4 +1,4 @@
-use connectcomputer_core::EndpointId;
+use connectcomputer_core::{EndpointId, Peer};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Sizable, WindowExt,
@@ -125,6 +125,19 @@ pub fn copyable_id(prefix: &str, id: EndpointId, cx: &App) -> Stateful<Div> {
         "Computer ID copied to clipboard",
         cx,
     )
+}
+
+pub fn peer_label(prefix: &str, peer: &Peer, cx: &App) -> Div {
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .child(
+            div()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .child(SharedString::from(peer.name.clone())),
+        )
+        .child(copyable_id(prefix, peer.id, cx).flex_none().w_full())
 }
 
 pub fn list_row(cx: &App) -> Div {

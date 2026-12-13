@@ -2,11 +2,15 @@ use std::path::Path;
 
 use iroh::{Endpoint, EndpointId, endpoint::presets};
 
-use crate::{Result, secret_key, shared::constants::ALPN};
+use crate::{
+    Result, secret_key,
+    shared::{constants::ALPN, utils::sanitize_name},
+};
 
 #[derive(Debug, Clone)]
 pub struct Computer {
     endpoint: Endpoint,
+    name: String,
 }
 
 impl Computer {
@@ -17,11 +21,16 @@ impl Computer {
             .alpns(vec![ALPN.to_vec()])
             .bind()
             .await?;
-        Ok(Self { endpoint })
+        let name = sanitize_name(&gethostname::gethostname().to_string_lossy(), endpoint.id());
+        Ok(Self { endpoint, name })
     }
 
     pub fn id(&self) -> EndpointId {
         self.endpoint.id()
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     pub fn fmt_short_id(&self) -> String {

@@ -1,7 +1,7 @@
 use std::{collections::HashSet, str::FromStr};
 
 use connectcomputer_core::{
-    Computer, EndpointId, ForwardId, Host, HostEvent, HostHandle, Port, Protocol,
+    Computer, EndpointId, ForwardId, Host, HostEvent, HostHandle, Peer, Port, Protocol,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Align, ElementExt, POPUP_PRIORITY, Placement, Positioner};
@@ -23,7 +23,7 @@ use crate::components::{
     Card, CardContent, CardDescription, CardHeader, CardTitle, Identity, IdentityCard,
     widgets::{
         copyable_id, empty_state, header_button, icon_tile, input_row, input_row_with, list_row,
-        page_header, service_icon, service_tile, status_label, text_input,
+        page_header, peer_label, service_icon, service_tile, status_label, text_input,
     },
 };
 use crate::config::{self, Config, HostConfig};
@@ -59,7 +59,7 @@ pub struct HostPage {
     ports: Vec<SharedPort>,
     allowed: Vec<EndpointId>,
     allow_all: bool,
-    clients: Vec<EndpointId>,
+    clients: Vec<Peer>,
     port_input: Entity<InputState>,
     allow_input: Entity<InputState>,
     port_error: Option<SharedString>,
@@ -188,13 +188,13 @@ impl HostPage {
 
     fn handle_host_event(&mut self, event: HostEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            HostEvent::ClientConnected { client_id } => {
-                if !self.clients.contains(&client_id) {
-                    self.clients.push(client_id);
+            HostEvent::ClientConnected { client } => {
+                if !self.clients.contains(&client) {
+                    self.clients.push(client);
                 }
             }
-            HostEvent::ClientDisconnected { client_id } => {
-                self.clients.retain(|client| *client != client_id);
+            HostEvent::ClientDisconnected { client } => {
+                self.clients.retain(|connected| *connected != client);
             }
             HostEvent::ClientRejected { client_id } => self.notify_rejected(client_id, window, cx),
             HostEvent::HandshakeFailed { .. } => {}
@@ -658,7 +658,7 @@ impl HostPage {
                 list_row(cx)
                     .pr_3()
                     .child(icon_tile(IconName::User, cx))
-                    .child(copyable_id("client", *client, cx))
+                    .child(peer_label("client", client, cx))
                     .child(status_label("Connected", theme.success))
                     .into_any_element()
             })

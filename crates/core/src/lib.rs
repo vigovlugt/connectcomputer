@@ -14,5 +14,5 @@ pub use host::{Host, HostEvent, HostHandle};
 pub use iroh::EndpointId;
 pub use shared::{
     constants::ALPN,
-    protocol::{Forward, ForwardId, HostInfo, Port, Protocol},
+    protocol::{Forward, ForwardId, HostInfo, Peer, Port, Protocol},
 };

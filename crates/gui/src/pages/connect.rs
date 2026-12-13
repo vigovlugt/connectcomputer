@@ -1,5 +1,5 @@
 use connectcomputer_core::{
-    Client, ClientEvent, ClientHandle, Computer, EndpointId, Error, Forward, ForwardId,
+    Client, ClientEvent, ClientHandle, Computer, EndpointId, Error, Forward, ForwardId, Peer,
     PortMapping, Protocol,
 };
 use gpui_kit::assets::IconName;
@@ -20,7 +20,7 @@ use crate::components::{
     Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Identity, IdentityCard,
     widgets::{
         copyable, copyable_id, empty_state, error_text, header_button, icon_tile, list_row,
-        page_header, service_tile, status_label,
+        page_header, peer_label, service_tile, status_label,
     },
 };
 use crate::config::{self, Config};
@@ -86,6 +86,7 @@ pub struct ConnectPage {
     computer: Computer,
     runtime: Handle,
     host_id: EndpointId,
+    host_name: Option<String>,
     status: Status,
     session: Option<Session>,
     generation: u64,
@@ -126,6 +127,7 @@ impl ConnectPage {
             computer,
             runtime,
             host_id,
+            host_name: None,
             status: Status::Connecting,
             session: None,
             generation: 0,
@@ -173,6 +175,7 @@ impl ConnectPage {
             let handle = client.handle();
             let mut events = handle.subscribe();
             let forwards = client.host_info().forwards.clone();
+            let host_name = client.host().name.clone();
             let accepted = this
                 .update(cx, |this, cx| {
                     if this.generation != generation {
@@ -180,6 +183,7 @@ impl ConnectPage {
                     }
                     this.session = Some(Session::Connected(handle));
                     this.status = Status::Connected;
+                    this.host_name = Some(host_name);
                     this.ports = forwards.into_iter().map(RemotePort::new).collect();
                     this.save_config(cx);
                     cx.notify();
@@ -386,7 +390,10 @@ impl ConnectPage {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let short = self.host_id.fmt_short();
+        let short = match &self.host_name {
+            Some(name) => name.clone(),
+            None => self.host_id.fmt_short().to_string(),
+        };
         let (title, button) = match self.status {
             Status::Connecting => (
                 format!("Connecting to {short}"),
@@ -442,7 +449,17 @@ impl ConnectPage {
                     list_row(cx)
                         .pr_3()
                         .child(icon_tile(IconName::Monitor, cx))
-                        .child(copyable_id("host", self.host_id, cx))
+                        .map(|row| match &self.host_name {
+                            Some(name) => row.child(peer_label(
+                                "host",
+                                &Peer {
+                                    id: self.host_id,
+                                    name: name.clone(),
+                                },
+                                cx,
+                            )),
+                            None => row.child(copyable_id("host", self.host_id, cx)),
+                        })
                         .when(matches!(self.status, Status::Connecting), |row| {
                             row.child(Spinner::new().xsmall().color(theme.muted_foreground))
                         }),

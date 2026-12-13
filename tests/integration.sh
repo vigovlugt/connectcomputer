@@ -12,4 +12,10 @@ wait_for listening "$DIR/host.log"
 $CLI --endpoint-key-file "$DIR/client.key" connect "$(awk '/^endpoint id/ {print $3}' "$DIR/host.log")" -p 28001:28000 >"$DIR/client.log" &
 wait_for forwarding "$DIR/client.log"
 
-[ "$(curl -s 127.0.0.1:28001)" = hello ] && echo ok || { echo FAIL; cat "$DIR"/*.log; exit 1; }
+NAME=$(uname -n)
+wait_for "client $NAME (" "$DIR/host.log"
+
+[ "$(curl -s 127.0.0.1:28001)" = hello ] \
+  && grep -qF "client $NAME (" "$DIR/host.log" \
+  && grep -qxF "connected to $NAME" "$DIR/client.log" \
+  && echo ok || { echo FAIL; cat "$DIR"/*.log; exit 1; }

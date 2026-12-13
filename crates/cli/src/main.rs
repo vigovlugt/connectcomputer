@@ -111,12 +111,8 @@ fn describe(error: &dyn StdError) -> String {
 
 fn print_host_event(event: &HostEvent) {
     match event {
-        HostEvent::ClientConnected { client_id } => {
-            println!("client {} connected", client_id.fmt_short())
-        }
-        HostEvent::ClientDisconnected { client_id } => {
-            println!("client {} disconnected", client_id.fmt_short())
-        }
+        HostEvent::ClientConnected { client } => println!("client {client} connected"),
+        HostEvent::ClientDisconnected { client } => println!("client {client} disconnected"),
         HostEvent::ClientRejected { client_id } => {
             println!("client {client_id} rejected: not in the allow list")
         }
@@ -258,7 +254,7 @@ async fn connect(
 ) -> Result<()> {
     println!("connecting to {}", computer_id.fmt_short());
     let client = Client::connect(computer, computer_id, ports).await?;
-    println!("connected to {}", client.host_id().fmt_short());
+    println!("connected to {}", client.host().name);
     print_ports(client.host_info());
     let printer = tokio::spawn(print_events(client.handle().subscribe(), |event| {
         print_client_event(event);

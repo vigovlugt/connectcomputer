@@ -17,14 +17,16 @@ use tokio::{
 
 use super::listener::{self, ListenerEvent, ListenerHandle};
 use crate::{
-    ALPN, Computer, Error, Forward, ForwardId, HostInfo, Protocol, Result,
+    ALPN, Computer, Error, Forward, ForwardId, HostInfo, Peer, Protocol, Result,
     shared::{
         constants::{EVENT_CAPACITY, HANDSHAKE_TIMEOUT},
         protocol::{
             CLOSE_DISCONNECTED, CLOSE_NOT_ALLOWED, CLOSE_PROTOCOL_ERROR, ClientHello, HostHello,
             HostMessage,
         },
-        utils::{MessageReader, message_reader, next_message, read_message, write_message},
+        utils::{
+            MessageReader, message_reader, next_message, read_message, sanitize_name, write_message,
+        },
     },
 };
 
@@ -96,6 +98,7 @@ pub struct Client {
     connection: Connection,
     _control_send: SendStream,
     control_recv: MessageReader,
+    host: Peer,
     host_info: HostInfo,
     mappings: Vec<PortMapping>,
     listeners: HashMap<(ForwardId, u16), ListenerHandle>,
@@ -120,14 +123,17 @@ impl Client {
         .map_err(|_| Error::HandshakeTimeout)??;
         let handshake = timeout(HANDSHAKE_TIMEOUT, async {
             let (mut control_send, mut control_recv) = connection.open_bi().await?;
-            write_message(&mut control_send, &ClientHello {}).await?;
-            let HostHello { host_info } = read_message(&mut control_recv).await?;
-            Ok((control_send, control_recv, host_info))
+            let hello = ClientHello {
+                name: computer.name().to_string(),
+            };
+            write_message(&mut control_send, &hello).await?;
+            let HostHello { name, host_info } = read_message(&mut control_recv).await?;
+            Ok((control_send, control_recv, name, host_info))
         })
         .await
         .unwrap_or(Err(Error::HandshakeTimeout));
 
-        let (control_send, control_recv, host_info) = match handshake {
+        let (control_send, control_recv, host_name, host_info) = match handshake {
             Ok(handshake) => handshake,
             Err(error) => {
                 return Err(match close_result(&connection) {
@@ -143,6 +149,10 @@ impl Client {
             connection,
             _control_send: control_send,
             control_recv: message_reader(control_recv),
+            host: Peer {
+                id: host_id,
+                name: sanitize_name(&host_name, host_id),
+            },
             host_info,
             mappings,
             listeners: HashMap::new(),
@@ -161,8 +171,8 @@ impl Client {
         }
     }
 
-    pub fn host_id(&self) -> EndpointId {
-        self.connection.remote_id()
+    pub fn host(&self) -> &Peer {
+        &self.host
     }
 
     pub fn host_info(&self) -> &HostInfo {
