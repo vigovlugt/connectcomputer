@@ -189,6 +189,7 @@ impl HostPage {
     fn handle_host_event(&mut self, event: HostEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             HostEvent::ClientConnected { client } => {
+                config::remember_name(client.id, client.name.clone(), cx);
                 if !self.clients.contains(&client) {
                     self.clients.push(client);
                 }
@@ -688,9 +689,13 @@ impl HostPage {
             .allowed
             .iter()
             .map(|&id| {
+                let name = cx.global::<Config>().name(id).map(str::to_string);
                 list_row(cx)
                     .child(icon_tile(IconName::CircleCheck, cx))
-                    .child(copyable_id("allowed", id, cx))
+                    .map(|row| match name {
+                        Some(name) => row.child(peer_label("allowed", &Peer { id, name }, cx)),
+                        None => row.child(copyable_id("allowed", id, cx)),
+                    })
                     .child(
                         Button::new(SharedString::from(format!("remove-allowed-{id}")))
                             .ghost()

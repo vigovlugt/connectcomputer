@@ -121,9 +121,9 @@ impl ConnectPage {
                 _ => {}
             },
         )];
-        let client_config = &cx.global::<Config>().client;
-        let mappings = client_config.mappings(host_id);
-        let host_name = client_config.name(host_id);
+        let config = cx.global::<Config>();
+        let mappings = config.client.mappings(host_id);
+        let host_name = config.name(host_id).map(str::to_string);
 
         let mut page = Self {
             computer,
@@ -185,9 +185,10 @@ impl ConnectPage {
                     }
                     this.session = Some(Session::Connected(handle));
                     this.status = Status::Connected;
-                    this.host_name = Some(host_name);
                     this.ports = forwards.into_iter().map(RemotePort::new).collect();
                     this.save_config(cx);
+                    config::remember_name(this.host_id, host_name.clone(), cx);
+                    this.host_name = Some(host_name);
                     cx.notify();
                     true
                 })
@@ -388,12 +389,7 @@ impl ConnectPage {
     }
 
     fn save_config(&self, cx: &mut Context<Self>) {
-        config::update_remote(
-            self.host_id,
-            self.host_name.clone(),
-            self.mappings.clone(),
-            cx,
-        );
+        config::update_remote(self.host_id, self.mappings.clone(), cx);
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {

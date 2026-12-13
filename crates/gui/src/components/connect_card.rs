@@ -85,7 +85,8 @@ impl ConnectCard {
         };
 
         let mono = theme.mono_font_family.clone();
-        let info = match &remote.name {
+        let name = cx.global::<Config>().name(id).map(str::to_string);
+        let info = match name {
             Some(name) => v_flex()
                 .flex_1()
                 .min_w_0()
@@ -94,7 +95,7 @@ impl ConnectCard {
                         .truncate()
                         .text_sm()
                         .font_weight(FontWeight::MEDIUM)
-                        .child(SharedString::from(name.clone())),
+                        .child(SharedString::from(name)),
                 )
                 .child(
                     h_flex()

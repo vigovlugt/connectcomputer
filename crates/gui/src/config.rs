@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
@@ -16,6 +17,7 @@ const RECENT_HOSTS: usize = 10;
 pub struct Config {
     pub host: HostConfig,
     pub client: ClientConfig,
+    pub names: BTreeMap<EndpointId, String>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -36,21 +38,12 @@ pub struct ClientConfig {
 pub struct RemoteConfig {
     pub id: EndpointId,
     #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
     pub mappings: Vec<PortMapping>,
     #[serde(default)]
     pub last_connected: u64,
 }
 
 impl ClientConfig {
-    pub fn name(&self, id: EndpointId) -> Option<String> {
-        self.recent
-            .iter()
-            .find(|remote| remote.id == id)
-            .and_then(|remote| remote.name.clone())
-    }
-
     pub fn mappings(&self, id: EndpointId) -> Vec<PortMapping> {
         self.recent
             .iter()
@@ -63,6 +56,10 @@ impl ClientConfig {
 impl Global for Config {}
 
 impl Config {
+    pub fn name(&self, id: EndpointId) -> Option<&str> {
+        self.names.get(&id).map(String::as_str)
+    }
+
     fn path() -> Option<PathBuf> {
         data_dir().ok().map(|dir| dir.join(FILE_NAME))
     }
@@ -84,7 +81,12 @@ impl Config {
         }
     }
 
-    fn save(&self) {
+    fn save(&mut self) {
+        let host = &self.host;
+        let client = &self.client;
+        self.names.retain(|id, _| {
+            host.allowed.contains(id) || client.recent.iter().any(|remote| remote.id == *id)
+        });
         let Some(path) = Self::path() else {
             return;
         };
@@ -112,21 +114,23 @@ pub fn update_host(host: HostConfig, cx: &mut App) {
     });
 }
 
-pub fn update_remote(
-    id: EndpointId,
-    name: Option<String>,
-    mappings: Vec<PortMapping>,
-    cx: &mut App,
-) {
+pub fn remember_name(id: EndpointId, name: String, cx: &mut App) {
     cx.update_global(|config: &mut Config, _| {
-        let name = name.or_else(|| config.client.name(id));
+        if config.name(id) != Some(name.as_str()) {
+            config.names.insert(id, name);
+            config.save();
+        }
+    });
+}
+
+pub fn update_remote(id: EndpointId, mappings: Vec<PortMapping>, cx: &mut App) {
+    cx.update_global(|config: &mut Config, _| {
         let recent = &mut config.client.recent;
         recent.retain(|remote| remote.id != id);
         recent.insert(
             0,
             RemoteConfig {
                 id,
-                name,
                 mappings,
                 last_connected: now(),
             },
@@ -147,4 +151,36 @@ pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id() -> EndpointId {
+        "adc0a5876993b664a13e3e418969d1a70663477bdddd3a13a68b30659c0a986e"
+            .parse()
+            .unwrap()
+    }
+
+    #[test]
+    fn names_round_trip() {
+        let id = id();
+        let mut config = Config::default();
+        config.names.insert(id, "cassian".to_string());
+        let json = serde_json::to_vec(&config).unwrap();
+        let config: Config = serde_json::from_slice(&json).unwrap();
+        assert_eq!(config.name(id), Some("cassian"));
+    }
+
+    #[test]
+    fn loads_recent_with_old_name_field() {
+        let id = id();
+        let json = format!(
+            r#"{{"client":{{"recent":[{{"id":"{id}","name":"cassian","mappings":[],"last_connected":1}}]}}}}"#
+        );
+        let config: Config = serde_json::from_str(&json).unwrap();
+        assert_eq!(config.client.recent[0].id, id);
+        assert_eq!(config.name(id), None);
+    }
 }
