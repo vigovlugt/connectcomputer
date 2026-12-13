@@ -36,12 +36,21 @@ pub struct ClientConfig {
 pub struct RemoteConfig {
     pub id: EndpointId,
     #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
     pub mappings: Vec<PortMapping>,
     #[serde(default)]
     pub last_connected: u64,
 }
 
 impl ClientConfig {
+    pub fn name(&self, id: EndpointId) -> Option<String> {
+        self.recent
+            .iter()
+            .find(|remote| remote.id == id)
+            .and_then(|remote| remote.name.clone())
+    }
+
     pub fn mappings(&self, id: EndpointId) -> Vec<PortMapping> {
         self.recent
             .iter()
@@ -103,14 +112,21 @@ pub fn update_host(host: HostConfig, cx: &mut App) {
     });
 }
 
-pub fn update_remote(id: EndpointId, mappings: Vec<PortMapping>, cx: &mut App) {
+pub fn update_remote(
+    id: EndpointId,
+    name: Option<String>,
+    mappings: Vec<PortMapping>,
+    cx: &mut App,
+) {
     cx.update_global(|config: &mut Config, _| {
+        let name = name.or_else(|| config.client.name(id));
         let recent = &mut config.client.recent;
         recent.retain(|remote| remote.id != id);
         recent.insert(
             0,
             RemoteConfig {
                 id,
+                name,
                 mappings,
                 last_connected: now(),
             },

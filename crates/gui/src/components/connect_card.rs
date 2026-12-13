@@ -84,27 +84,55 @@ impl ConnectCard {
             last => format!("Connected {}", ago(now.saturating_sub(last))),
         };
 
+        let mono = theme.mono_font_family.clone();
+        let info = match &remote.name {
+            Some(name) => v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(SharedString::from(name.clone())),
+                )
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(
+                            div()
+                                .flex_none()
+                                .font_family(mono)
+                                .child(id.fmt_short().to_string()),
+                        )
+                        .child(div().flex_none().child("·"))
+                        .child(div().min_w_0().truncate().child(detail)),
+                ),
+            None => v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .font_family(mono)
+                        .text_xs()
+                        .child(id.to_string()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(detail),
+                ),
+        };
+
         list_row(cx)
             .child(icon_tile(IconName::Monitor, cx))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .font_family(theme.mono_font_family.clone())
-                            .text_xs()
-                            .child(id.to_string()),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(detail),
-                    ),
-            )
+            .child(info)
             .child(
                 h_flex()
                     .flex_none()

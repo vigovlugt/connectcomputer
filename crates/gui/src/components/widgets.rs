@@ -79,6 +79,7 @@ fn tile(cx: &App) -> Div {
         .items_center()
         .justify_center()
         .size_7()
+        .mr_neg_1p5()
         .rounded_md()
         .bg(cx.theme().secondary)
 }
