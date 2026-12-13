@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     error::Error as StdError,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -6,8 +7,8 @@ use std::{
 
 use clap::{ArgGroup, Parser, Subcommand};
 use connectcomputer_core::{
-    Client, ClientEvent, Computer, EndpointId, Host, HostEvent, HostInfo, Port, PortMapping,
-    Protocol, Result, secret_key,
+    Client, ClientEvent, Computer, EndpointId, Host, HostEvent, HostInfo, PathKind, Port,
+    PortMapping, Protocol, Result, secret_key,
 };
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
@@ -109,10 +110,18 @@ fn describe(error: &dyn StdError) -> String {
     description
 }
 
-fn print_host_event(event: &HostEvent) {
+fn print_host_event(event: &HostEvent, kinds: &mut HashMap<EndpointId, PathKind>) {
     match event {
         HostEvent::ClientConnected { client } => println!("client {client} connected"),
-        HostEvent::ClientDisconnected { client } => println!("client {client} disconnected"),
+        HostEvent::ClientDisconnected { client } => {
+            kinds.remove(&client.id);
+            println!("client {client} disconnected")
+        }
+        HostEvent::ClientPathChanged { client, path } => {
+            if kinds.insert(client.id, path.kind) != Some(path.kind) {
+                println!("client {client} connection: {path}")
+            }
+        }
         HostEvent::ClientRejected { client_id } => {
             println!("client {client_id} rejected: not in the allow list")
         }
@@ -122,7 +131,7 @@ fn print_host_event(event: &HostEvent) {
     }
 }
 
-fn print_client_event(event: &ClientEvent) {
+fn print_client_event(event: &ClientEvent, kind: &mut Option<PathKind>) {
     match event {
         ClientEvent::ForwardOpened { forward } => println!("host opened {}", forward.port),
         ClientEvent::ForwardClosed { forward } => println!("host closed {}", forward.port),
@@ -148,11 +157,16 @@ fn print_client_event(event: &ClientEvent) {
             None => println!("{peer} -> {} closed", forward.port),
             Some(error) => println!("{peer} -> {} failed: {}", forward.port, describe(&**error)),
         },
+        ClientEvent::PathChanged { path } => {
+            if kind.replace(path.kind) != Some(path.kind) {
+                println!("connection: {path}")
+            }
+        }
         ClientEvent::Disconnected => println!("disconnected"),
     }
 }
 
-async fn print_events<T: Clone>(mut events: Receiver<T>, print: impl Fn(&T) -> bool) {
+async fn print_events<T: Clone>(mut events: Receiver<T>, mut print: impl FnMut(&T) -> bool) {
     loop {
         match events.recv().await {
             Ok(event) => {
@@ -227,8 +241,9 @@ async fn host(
     computer.online().await;
     let allowed = (!allow_all).then(|| allow.into_iter().collect());
     let mut host = Host::new(computer, ports, allowed);
-    tokio::spawn(print_events(host.handle().subscribe(), |event| {
-        print_host_event(event);
+    let mut kinds = HashMap::new();
+    tokio::spawn(print_events(host.handle().subscribe(), move |event| {
+        print_host_event(event, &mut kinds);
         true
     }));
     for forward in host.forwards() {
@@ -255,9 +270,13 @@ async fn connect(
     println!("connecting to {}", computer_id.fmt_short());
     let client = Client::connect(computer, computer_id, ports).await?;
     println!("connected to {}", client.host().name);
+    let mut kind = client.path().map(|path| path.kind);
+    if let Some(path) = client.path() {
+        println!("connection: {path}");
+    }
     print_ports(client.host_info());
-    let printer = tokio::spawn(print_events(client.handle().subscribe(), |event| {
-        print_client_event(event);
+    let printer = tokio::spawn(print_events(client.handle().subscribe(), move |event| {
+        print_client_event(event, &mut kind);
         !matches!(event, ClientEvent::Disconnected)
     }));
     client.run().await?;

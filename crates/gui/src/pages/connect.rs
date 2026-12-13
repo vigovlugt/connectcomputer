@@ -1,6 +1,6 @@
 use connectcomputer_core::{
-    Client, ClientEvent, ClientHandle, Computer, EndpointId, Error, Forward, ForwardId, Peer,
-    PortMapping, Protocol,
+    Client, ClientEvent, ClientHandle, Computer, ConnectionPath, EndpointId, Error, Forward,
+    ForwardId, Peer, PortMapping, Protocol,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -20,7 +20,7 @@ use crate::components::{
     Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Identity, IdentityCard,
     widgets::{
         copyable, copyable_id, empty_state, error_text, header_button, icon_tile, list_row,
-        page_header, peer_label, service_tile, status_label,
+        page_header, path_label, peer_label, service_tile, status_label,
     },
 };
 use crate::config::{self, Config};
@@ -88,6 +88,7 @@ pub struct ConnectPage {
     host_id: EndpointId,
     host_name: Option<String>,
     status: Status,
+    path: Option<ConnectionPath>,
     session: Option<Session>,
     generation: u64,
     ports: Vec<RemotePort>,
@@ -131,6 +132,7 @@ impl ConnectPage {
             host_id,
             host_name,
             status: Status::Connecting,
+            path: None,
             session: None,
             generation: 0,
             ports: Vec::new(),
@@ -148,6 +150,7 @@ impl ConnectPage {
         self.generation += 1;
         let generation = self.generation;
         self.status = Status::Connecting;
+        self.path = None;
         self.ports.clear();
         self.editing = None;
 
@@ -178,6 +181,7 @@ impl ConnectPage {
             let mut events = handle.subscribe();
             let forwards = client.host_info().forwards.clone();
             let host_name = client.host().name.clone();
+            let path = client.path();
             let accepted = this
                 .update(cx, |this, cx| {
                     if this.generation != generation {
@@ -185,6 +189,7 @@ impl ConnectPage {
                     }
                     this.session = Some(Session::Connected(handle));
                     this.status = Status::Connected;
+                    this.path = path;
                     this.ports = forwards.into_iter().map(RemotePort::new).collect();
                     this.save_config(cx);
                     config::remember_name(this.host_id, host_name.clone(), cx);
@@ -249,6 +254,7 @@ impl ConnectPage {
         self.generation += 1;
         self.session = None;
         self.status = status;
+        self.path = None;
         self.ports.clear();
         self.editing = None;
         self.edit_error = None;
@@ -296,6 +302,7 @@ impl ConnectPage {
                     port.streams = port.streams.saturating_sub(1);
                 }
             }
+            ClientEvent::PathChanged { path } => self.path = Some(path),
             ClientEvent::Disconnected => {}
         }
     }
@@ -423,11 +430,11 @@ impl ConnectPage {
 
     fn render_remote(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (label, color) = match self.status {
-            Status::Connecting => ("Connecting", theme.warning),
-            Status::Connected => ("Connected", theme.success),
-            Status::Disconnected => ("Disconnected", theme.muted_foreground),
-            Status::Failed { .. } => ("Failed", theme.danger),
+        let status = match self.status {
+            Status::Connecting => status_label("Connecting", theme.warning),
+            Status::Connected => path_label(self.path, cx),
+            Status::Disconnected => status_label("Disconnected", theme.muted_foreground),
+            Status::Failed { .. } => status_label("Failed", theme.danger),
         };
 
         let footer = match &self.status {
@@ -445,7 +452,7 @@ impl ConnectPage {
             .header(
                 CardHeader::new()
                     .title(CardTitle::new("Remote computer"))
-                    .action(status_label(label, color).h_6()),
+                    .action(status.h_6()),
             )
             .content(
                 CardContent::new().child(

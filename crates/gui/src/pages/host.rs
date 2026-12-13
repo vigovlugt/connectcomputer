@@ -1,7 +1,11 @@
-use std::{collections::HashSet, str::FromStr};
+use std::{
+    collections::{HashMap, HashSet},
+    str::FromStr,
+};
 
 use connectcomputer_core::{
-    Computer, EndpointId, ForwardId, Host, HostEvent, HostHandle, Peer, Port, Protocol,
+    Computer, ConnectionPath, EndpointId, ForwardId, Host, HostEvent, HostHandle, Peer, Port,
+    Protocol,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Align, ElementExt, POPUP_PRIORITY, Placement, Positioner};
@@ -23,7 +27,8 @@ use crate::components::{
     Card, CardContent, CardDescription, CardHeader, CardTitle, Identity, IdentityCard,
     widgets::{
         copyable_id, empty_state, header_button, icon_tile, input_row, input_row_with, list_row,
-        page_header, peer_label, service_icon, service_tile, status_label, text_input,
+        page_header, path_label, peer_label, service_icon, service_tile, status_label,
+        text_input,
     },
 };
 use crate::config::{self, Config, HostConfig};
@@ -60,6 +65,7 @@ pub struct HostPage {
     allowed: Vec<EndpointId>,
     allow_all: bool,
     clients: Vec<Peer>,
+    paths: HashMap<EndpointId, ConnectionPath>,
     port_input: Entity<InputState>,
     allow_input: Entity<InputState>,
     port_error: Option<SharedString>,
@@ -123,6 +129,7 @@ impl HostPage {
             allowed: host.allowed,
             allow_all: host.allow_all,
             clients: Vec::new(),
+            paths: HashMap::new(),
             port_input,
             allow_input,
             port_error: None,
@@ -180,6 +187,7 @@ impl HostPage {
         self.hosting = None;
         self.generation += 1;
         self.clients.clear();
+        self.paths.clear();
         for shared in &mut self.ports {
             shared.forward = None;
         }
@@ -196,6 +204,12 @@ impl HostPage {
             }
             HostEvent::ClientDisconnected { client } => {
                 self.clients.retain(|connected| *connected != client);
+                if !self.clients.iter().any(|connected| connected.id == client.id) {
+                    self.paths.remove(&client.id);
+                }
+            }
+            HostEvent::ClientPathChanged { client, path } => {
+                self.paths.insert(client.id, path);
             }
             HostEvent::ClientRejected { client_id } => self.notify_rejected(client_id, window, cx),
             HostEvent::HandshakeFailed { .. } => {}
@@ -651,7 +665,6 @@ impl HostPage {
     }
 
     fn render_clients(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         let rows: Vec<AnyElement> = self
             .clients
             .iter()
@@ -660,7 +673,7 @@ impl HostPage {
                     .pr_3()
                     .child(icon_tile(IconName::User, cx))
                     .child(peer_label("client", client, cx))
-                    .child(status_label("Connected", theme.success))
+                    .child(path_label(self.paths.get(&client.id).copied(), cx))
                     .into_any_element()
             })
             .collect();

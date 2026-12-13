@@ -8,13 +8,15 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 
 use super::session::{self, SessionCommand, SessionEvent, SessionHandle};
 use crate::{
-    Computer, Error, Forward, ForwardId, Peer, Port, Result, shared::constants::EVENT_CAPACITY,
+    Computer, ConnectionPath, Error, Forward, ForwardId, Peer, Port, Result,
+    shared::constants::EVENT_CAPACITY,
 };
 
 #[derive(Debug, Clone)]
 pub enum HostEvent {
     ClientConnected { client: Peer },
     ClientDisconnected { client: Peer },
+    ClientPathChanged { client: Peer, path: ConnectionPath },
     ClientRejected { client_id: EndpointId },
     HandshakeFailed { error: Arc<Error> },
 }
@@ -222,6 +224,18 @@ impl Host {
                 };
                 session.client = Some(client.clone());
                 let _ = self.events.send(HostEvent::ClientConnected { client });
+            }
+            SessionEvent::PathChanged(path) => {
+                if let Some(SessionHandle {
+                    client: Some(client),
+                    ..
+                }) = self.sessions.get(&id)
+                {
+                    let _ = self.events.send(HostEvent::ClientPathChanged {
+                        client: client.clone(),
+                        path,
+                    });
+                }
             }
             SessionEvent::HandshakeFailed(error) => {
                 if self.sessions.remove(&id).is_some() {

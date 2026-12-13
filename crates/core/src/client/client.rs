@@ -12,14 +12,14 @@ use iroh::{
 use serde::{Deserialize, Serialize};
 use tokio::{
     sync::{broadcast, mpsc},
-    time::timeout,
+    time::{MissedTickBehavior, interval, timeout},
 };
 
 use super::listener::{self, ListenerEvent, ListenerHandle};
 use crate::{
-    ALPN, Computer, Error, Forward, ForwardId, HostInfo, Peer, Protocol, Result,
+    ALPN, Computer, ConnectionPath, Error, Forward, ForwardId, HostInfo, Peer, Protocol, Result,
     shared::{
-        constants::{EVENT_CAPACITY, HANDSHAKE_TIMEOUT},
+        constants::{EVENT_CAPACITY, HANDSHAKE_TIMEOUT, PATH_POLL_INTERVAL},
         protocol::{
             CLOSE_DISCONNECTED, CLOSE_NOT_ALLOWED, CLOSE_PROTOCOL_ERROR, ClientHello, HostHello,
             HostMessage,
@@ -66,6 +66,9 @@ pub enum ClientEvent {
         peer: SocketAddr,
         error: Option<Arc<Error>>,
     },
+    PathChanged {
+        path: ConnectionPath,
+    },
     Disconnected,
 }
 
@@ -100,6 +103,7 @@ pub struct Client {
     control_recv: MessageReader,
     host: Peer,
     host_info: HostInfo,
+    path: Option<ConnectionPath>,
     mappings: Vec<PortMapping>,
     listeners: HashMap<(ForwardId, u16), ListenerHandle>,
     listener_events_tx: mpsc::UnboundedSender<(Forward, ListenerEvent)>,
@@ -145,6 +149,7 @@ impl Client {
 
         let (commands_tx, commands) = mpsc::unbounded_channel();
         let (listener_events_tx, listener_events) = mpsc::unbounded_channel();
+        let path = ConnectionPath::current(&connection);
         Ok(Self {
             connection,
             _control_send: control_send,
@@ -154,6 +159,7 @@ impl Client {
                 name: sanitize_name(&host_name, host_id),
             },
             host_info,
+            path,
             mappings,
             listeners: HashMap::new(),
             listener_events_tx,
@@ -179,8 +185,14 @@ impl Client {
         &self.host_info
     }
 
+    pub fn path(&self) -> Option<ConnectionPath> {
+        self.path
+    }
+
     pub async fn run(mut self) -> Result<()> {
         self.sync_listeners().await;
+        let mut path_poll = interval(PATH_POLL_INTERVAL);
+        path_poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let result = loop {
             tokio::select! {
                 message = next_message(&mut self.control_recv) => match message {
@@ -200,6 +212,7 @@ impl Client {
                     }
                     ClientCommand::Disconnect => break Ok(()),
                 },
+                _ = path_poll.tick() => self.poll_path(),
             }
         };
 
@@ -211,6 +224,17 @@ impl Client {
         }
         let _ = self.events.send(ClientEvent::Disconnected);
         result
+    }
+
+    fn poll_path(&mut self) {
+        let path = ConnectionPath::current(&self.connection);
+        if path == self.path {
+            return;
+        }
+        self.path = path;
+        if let Some(path) = path {
+            let _ = self.events.send(ClientEvent::PathChanged { path });
+        }
     }
 
     fn handle_host_message(&mut self, message: HostMessage) {

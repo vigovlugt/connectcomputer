@@ -4,13 +4,16 @@ use iroh::{
     EndpointId,
     endpoint::{Connection, Incoming, SendStream, StreamId},
 };
-use tokio::{sync::mpsc, time::timeout};
+use tokio::{
+    sync::mpsc,
+    time::{MissedTickBehavior, interval, timeout},
+};
 
 use super::stream::{self, StreamEvent, StreamHandle};
 use crate::{
-    Error, Forward, ForwardId, HostInfo, Peer, Port, Protocol, Result,
+    ConnectionPath, Error, Forward, ForwardId, HostInfo, Peer, Port, Protocol, Result,
     shared::{
-        constants::HANDSHAKE_TIMEOUT,
+        constants::{HANDSHAKE_TIMEOUT, PATH_POLL_INTERVAL},
         protocol::{
             CLOSE_DISCONNECTED, CLOSE_NOT_ALLOWED, CLOSE_PROTOCOL_ERROR, ClientHello,
             ClientMessage, HostHello, HostMessage,
@@ -39,6 +42,7 @@ pub(super) struct SessionHandle {
 pub(super) enum SessionEvent {
     Identified { client_id: EndpointId },
     Hello { client: Peer },
+    PathChanged(ConnectionPath),
     HandshakeFailed(Error),
     Disconnected,
 }
@@ -99,6 +103,9 @@ async fn handshake(
 
     let (stream_events_tx, stream_events) = mpsc::unbounded_channel();
     Ok(HostSession {
+        id,
+        events: events.clone(),
+        path: None,
         connection,
         control_send,
         control_recv: message_reader(control_recv),
@@ -111,6 +118,9 @@ async fn handshake(
 }
 
 struct HostSession {
+    id: u64,
+    events: mpsc::UnboundedSender<(u64, SessionEvent)>,
+    path: Option<ConnectionPath>,
     connection: Connection,
     control_send: SendStream,
     control_recv: MessageReader,
@@ -123,6 +133,8 @@ struct HostSession {
 
 impl HostSession {
     async fn run(mut self) {
+        let mut path_poll = interval(PATH_POLL_INTERVAL);
+        path_poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 message = next_message::<ClientMessage>(&mut self.control_recv) => match message {
@@ -140,6 +152,7 @@ impl HostSession {
                 Some((id, event)) = self.stream_events.recv() => {
                     self.handle_stream_event(id, event);
                 }
+                _ = path_poll.tick() => self.poll_path(),
                 command = self.commands.recv() => {
                     let message = match command {
                         Some(SessionCommand::ForwardOpened(forward)) => {
@@ -170,6 +183,17 @@ impl HostSession {
         if self.connection.close_reason().is_none() {
             self.connection
                 .close(CLOSE_PROTOCOL_ERROR, b"protocol error");
+        }
+    }
+
+    fn poll_path(&mut self) {
+        let path = ConnectionPath::current(&self.connection);
+        if path == self.path {
+            return;
+        }
+        self.path = path;
+        if let Some(path) = path {
+            let _ = self.events.send((self.id, SessionEvent::PathChanged(path)));
         }
     }
 

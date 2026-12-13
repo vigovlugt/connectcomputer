@@ -1,4 +1,4 @@
-use connectcomputer_core::{EndpointId, Peer};
+use connectcomputer_core::{ConnectionPath, EndpointId, PathKind, Peer};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Sizable, WindowExt,
@@ -52,6 +52,20 @@ pub fn status_label(label: impl Into<SharedString>, color: Hsla) -> Div {
         .text_color(color)
         .child(status_dot(color))
         .child(label.into())
+}
+
+pub fn path_label(path: Option<ConnectionPath>, cx: &App) -> Div {
+    let theme = cx.theme();
+    match path {
+        Some(path) => {
+            let color = match path.kind {
+                PathKind::Direct => theme.success,
+                PathKind::Relayed => theme.warning,
+            };
+            status_label(path.to_string(), color)
+        }
+        None => status_label("Connected", theme.success),
+    }
 }
 
 pub fn icon_tile(icon: IconName, cx: &App) -> Div {
