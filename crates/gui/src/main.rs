@@ -14,8 +14,9 @@ use clap::Parser;
 
 use components::{
     ConnectCard, ConnectCardEvent, HostCard, Identity, IdentityCard, MAX_WIDTH, PADDING,
+    UpdateNotice,
 };
-use connectcomputer_core::{Computer, EndpointId};
+use connectcomputer_core::{Computer, EndpointId, update::Update};
 use error::describe;
 use gpui_kit::assets::AllAssets;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
@@ -44,6 +45,7 @@ struct ConnectComputer {
     runtime: Runtime,
     computer: Option<Computer>,
     identity: Identity,
+    update: Option<Update>,
     page: Page,
     connect_card: Entity<ConnectCard>,
     host_page: Option<Entity<HostPage>>,
@@ -59,6 +61,17 @@ impl ConnectComputer {
     ) -> Self {
         let runtime = Runtime::new().expect("failed to start async runtime");
         let bind = runtime.spawn(async move { Computer::bind(endpoint_key_file.as_deref()).await });
+
+        let check = runtime.spawn(connectcomputer_core::update::check_for_update());
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(update))) = check.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.update = Some(update);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
 
         cx.spawn(async move |this, cx| {
             let result = bind.await;
@@ -92,6 +105,7 @@ impl ConnectComputer {
             runtime,
             computer: None,
             identity: Identity::Starting,
+            update: None,
             page: Page::Home,
             connect_card,
             host_page: None,
@@ -161,6 +175,7 @@ impl ConnectComputer {
             )
             .child(self.connect_card.clone())
             .child(IdentityCard::new(self.identity.clone()))
+            .children(self.update.clone().map(UpdateNotice::new))
             .into_any_element()
     }
 }

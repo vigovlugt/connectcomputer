@@ -5,6 +5,7 @@ mod error;
 mod host;
 pub mod secret_key;
 mod shared;
+pub mod update;
 
 pub use client::{Client, ClientEvent, ClientHandle, PortMapping};
 pub use computer::Computer;

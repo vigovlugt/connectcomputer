@@ -1170,7 +1170,7 @@ dependencies = [
 
 [[package]]
 name = "connectcomputer-cli"
-version = "0.0.1"
+version = "0.0.0"
 dependencies = [
  "clap",
  "connectcomputer-core",
@@ -1179,13 +1179,16 @@ dependencies = [
 
 [[package]]
 name = "connectcomputer-core"
-version = "0.0.1"
+version = "0.0.0"
 dependencies = [
  "dirs 7.0.0",
  "futures-util",
  "gethostname",
  "iroh",
  "postcard",
+ "reqwest",
+ "rustls",
+ "semver",
  "serde",
  "thiserror 2.0.21",
  "tokio",
@@ -1194,7 +1197,7 @@ dependencies = [
 
 [[package]]
 name = "connectcomputer-gui"
-version = "0.0.1"
+version = "0.0.0"
 dependencies = [
  "clap",
  "connectcomputer-core",
@@ -6934,6 +6937,8 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "rustls-platform-verifier",
+ "serde",
+ "serde_json",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
