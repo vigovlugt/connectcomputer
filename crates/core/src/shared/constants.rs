@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-pub const ALPN: &[u8] = b"connectcomputer/3";
+pub const ALPN: &[u8] = b"connectcomputer/4";
 
 pub(crate) const MAX_NAME_CHARS: usize = 64;
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);

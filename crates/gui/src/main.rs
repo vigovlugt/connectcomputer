@@ -13,7 +13,7 @@ use std::{borrow::Cow, path::PathBuf};
 use clap::Parser;
 
 use components::{
-    ConnectCard, ConnectCardEvent, HostCard, Identity, IdentityCard, MAX_WIDTH, Navbar, PADDING,
+    ConnectCard, ConnectCardEvent, HostCard, Identity, IdentityCard, MAX_WIDTH, PADDING,
 };
 use connectcomputer_core::{Computer, EndpointId};
 use error::describe;
@@ -170,7 +170,6 @@ impl Render for ConnectComputer {
         v_flex()
             .size_full()
             .bg(cx.theme().background)
-            .child(Navbar::new())
             .child(
                 div()
                     .id("content")
@@ -221,6 +220,10 @@ fn main() {
         gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("connectcomputer".into()),
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
             cx,
