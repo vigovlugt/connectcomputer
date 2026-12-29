@@ -1,4 +1,16 @@
-# connectcomputer
+<p align="center">
+    <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+        <source media="(prefers-color-scheme: light)" srcset="assets/logo.svg">
+        <img alt="connectcomputer" width="600" src="assets/logo.svg">
+    </picture>
+</p>
+
+<p align="center">
+    <a href="https://github.com/vigovlugt/connectcomputer/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/vigovlugt/connectcomputer?label=release&labelColor=262626&color=f54900"></a>
+    <a href="https://github.com/vigovlugt/connectcomputer/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/vigovlugt/connectcomputer/total?label=downloads&labelColor=262626&color=f54900"></a>
+    <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-f54900?labelColor=262626"></a>
+</p>
 
 connectcomputer is a program to share services on your computer with other people, without port forwarding. Use it to:
 
